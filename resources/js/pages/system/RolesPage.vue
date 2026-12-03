@@ -150,7 +150,7 @@ async function rename(id: number) {
     if (!row) return;
     try {
         const { value } = await ElMessageBox.prompt('新的角色名称', `改名：${row.name}`, { inputValue: row.name, inputPattern: /^.{1,30}$/, inputErrorMessage: '1 到 30 个字' });
-        await http.put(`/admin/roles/${row.id}`, { name: value.trim(), permissions: row.permissions });
+        await http.put(`/admin/roles/${row.id}`, { name: value.trim() });
         ElMessage.success('已改名');
         await load();
     } catch (e) {

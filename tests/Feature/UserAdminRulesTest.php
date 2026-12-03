@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\User;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -76,6 +77,7 @@ class UserAdminRulesTest extends TestCase
         $this->putJson("/api/admin/roles/{$custom->id}", ['name' => '深圳物流组长'])->assertOk();
         $custom->refresh();
         $this->assertSame('深圳物流组长', $custom->name);
+        $this->assertSame('改名：深圳物流主管 → 深圳物流组长', AuditLog::query()->latest('id')->value('detail'));
         $this->assertEqualsCanonicalizing(['inventory.view', 'import.inventory'], $custom->permissions->pluck('name')->all());
     }
 }
