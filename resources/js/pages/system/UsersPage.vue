@@ -71,7 +71,7 @@
 
         <el-dialog v-model="dialog" :title="editing ? `编辑用户：${editing.username}` : '新建用户'" width="640px" :close-on-click-modal="false">
             <el-alert v-if="isSelf" type="info" :closable="false" show-icon class="self-note"
-                title="这是你自己的账号：可以改姓名和分公司；角色、可见店铺、可见仓库要请其他有权限的人修改。" />
+                title="这是你自己的账号：只能改姓名；分公司、角色、可见店铺、可见仓库要请其他有权限的人修改。" />
             <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
                 <el-form-item label="账号" prop="username">
                     <el-input v-model="form.username" :disabled="!!editing" placeholder="登录用，字母、数字和 _ . -" />
@@ -80,7 +80,7 @@
                     <el-input v-model="form.name" />
                 </el-form-item>
                 <el-form-item label="分公司">
-                    <el-select v-model="form.branch" filterable allow-create clearable placeholder="选择或输入，如 武汉、深圳" style="width: 100%">
+                    <el-select v-model="form.branch" :disabled="isSelf" filterable allow-create clearable placeholder="选择或输入，如 武汉、深圳" style="width: 100%">
                         <el-option v-for="b in branchOptions" :key="b" :label="b" :value="b" />
                     </el-select>
                 </el-form-item>
@@ -212,7 +212,7 @@ function manageable(id: number): boolean {
     return !!row && (auth.isAdmin || !row.roles.includes(ADMIN_ROLE));
 }
 
-/** 正在编辑自己：角色和数据授权不能改 */
+/** 正在编辑自己：只能改姓名，分公司、角色和数据授权不能改 */
 const isSelf = computed(() => !!editing.value && editing.value.id === auth.user?.id);
 
 function openEdit(id: number) {
@@ -230,7 +230,7 @@ function openEdit(id: number) {
 async function save() {
     if (!(await formRef.value?.validate().catch(() => false))) return;
     const warnings: string[] = [];
-    // 编辑自己时角色和授权不提交，也就不提示
+    // 编辑自己时只提交姓名，也就不提示
     if (!isSelf.value) {
         if (!form.roles.length) warnings.push('没有分配任何角色，登录后只能看到首页');
         if (!form.all_stores && !form.store_ids.length) warnings.push('没有指定任何店铺，看不到任何订单和销量');
@@ -245,7 +245,7 @@ async function save() {
     }
     saving.value = true;
     const payload = isSelf.value
-        ? { name: form.name, branch: form.branch || null }
+        ? { name: form.name }
         : {
             name: form.name, branch: form.branch || null, roles: form.roles, is_active: form.is_active,
             all_stores: form.all_stores, store_ids: form.all_stores ? [] : form.store_ids,

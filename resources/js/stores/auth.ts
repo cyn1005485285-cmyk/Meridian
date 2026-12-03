@@ -15,6 +15,12 @@ export const useAuth = defineStore('auth', {
             const list = Array.isArray(permission) ? permission : [permission];
             return !!this.user && list.some((p) => this.user!.permissions.includes(p));
         },
+        /** 页面能不能进：meta.adminOnly 只看是否系统管理员；meta.perm 有其中任一权限即可 */
+        canOpen(meta: Record<string | number | symbol, unknown> | undefined): boolean {
+            if (meta?.adminOnly) return this.isAdmin;
+            const perm = meta?.perm as string | string[] | undefined;
+            return !perm || this.can(perm);
+        },
         async fetchMe(): Promise<Profile | null> {
             try {
                 const { data } = await http.get<Profile>('/auth/me');

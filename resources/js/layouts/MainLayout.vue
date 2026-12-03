@@ -75,8 +75,7 @@ const menu = computed<MenuItem[]>(() => {
     const out: MenuItem[] = [];
     const groups = new Map<string, MenuItem>();
     for (const r of appRoutes) {
-        const perm = r.meta?.perm as string | string[] | undefined;
-        if (perm && !auth.can(perm)) continue;
+        if (!auth.canOpen(r.meta)) continue;
         const item: MenuItem = { key: String(r.name), title: String(r.meta?.title), icon: String(r.meta?.icon ?? 'Document') };
         const group = r.meta?.group as string | undefined;
         if (!group) {

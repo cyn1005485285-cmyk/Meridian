@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { useAuth } from '@/stores/auth';
 
-/** 菜单与路由共用：meta.perm 为进入页面需要的权限（任一即可） */
+/** 菜单与路由共用：meta.perm 为进入页面需要的权限（任一即可）；meta.adminOnly 表示只有系统管理员能进 */
 export const appRoutes: RouteRecordRaw[] = [
     { path: '', name: 'home', component: () => import('@/pages/HomePage.vue'), meta: { title: '首页', icon: 'HomeFilled' } },
     {
@@ -10,11 +10,11 @@ export const appRoutes: RouteRecordRaw[] = [
     },
     {
         path: 'system/roles', name: 'roles', component: () => import('@/pages/system/RolesPage.vue'),
-        meta: { title: '角色管理', group: '系统管理', icon: 'Avatar', perm: 'admin.roles' },
+        meta: { title: '角色管理', group: '系统管理', icon: 'Avatar', adminOnly: true },
     },
     {
         path: 'system/permissions', name: 'permissions', component: () => import('@/pages/system/PermissionsPage.vue'),
-        meta: { title: '权限管理', group: '系统管理', icon: 'Lock', perm: 'admin.roles' },
+        meta: { title: '权限管理', group: '系统管理', icon: 'Lock', adminOnly: true },
     },
 ];
 
@@ -37,8 +37,7 @@ router.beforeEach(async (to) => {
     }
     if (!auth.user) return { name: 'login', query: { redirect: to.fullPath } };
     if (auth.user.must_change_password && to.name !== 'change-password') return { name: 'change-password' };
-    const perm = to.meta.perm as string | string[] | undefined;
-    if (perm && !auth.can(perm)) return { name: 'home', query: { denied: String(to.meta.title ?? '') } };
+    if (!auth.canOpen(to.meta)) return { name: 'home', query: { denied: String(to.meta.title ?? '') } };
     return true;
 });
 

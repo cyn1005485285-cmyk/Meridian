@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureActiveUser;
 use App\Http\Middleware\EnsurePasswordChanged;
+use App\Http\Middleware\EnsureSystemAdmin;
 use App\Services\Import\ImportProblem;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -21,6 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'active' => EnsureActiveUser::class,
             'pwd.changed' => EnsurePasswordChanged::class,
+            'admin' => EnsureSystemAdmin::class,
         ]);
         // 接口和页面同域，用 Session + CSRF（XSRF-TOKEN Cookie，前端 axios 自动带上）
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/login');

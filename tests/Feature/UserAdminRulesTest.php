@@ -73,11 +73,14 @@ class UserAdminRulesTest extends TestCase
         $store = Store::query()->orderBy('id')->first();
         $other = Store::query()->orderBy('id')->skip(1)->first();
         $self = $this->accountAdmin();
-        $self->forceFill(['all_stores' => false])->save();
+        $self->forceFill(['all_stores' => false, 'branch' => '深圳'])->save();
         $self->stores()->sync([$store->id]);
         $this->actingAs($self);
-        $msg = '不能修改自己的角色和数据授权，请让其他有权限的人修改';
+        $msg = '不能修改自己的分公司、角色和数据授权，请让其他有权限的人修改';
 
+        $this->putJson("/api/admin/users/{$self->id}", ['branch' => '武汉'])->assertStatus(422)->assertJsonPath('errors.branch.0', $msg);
+        $this->putJson("/api/admin/users/{$self->id}", ['branch' => null])->assertStatus(422);
+        $this->assertSame('深圳', $self->fresh()->branch);
         $this->putJson("/api/admin/users/{$self->id}", ['roles' => ['账号管理员', '只读']])
             ->assertStatus(422)->assertJsonPath('errors.roles.0', $msg);
         $this->putJson("/api/admin/users/{$self->id}", ['all_stores' => true])->assertStatus(422)->assertJsonPath('errors.all_stores.0', $msg);
@@ -86,11 +89,15 @@ class UserAdminRulesTest extends TestCase
         $this->putJson("/api/admin/users/{$self->id}", ['warehouse_ids' => [Warehouse::query()->value('id')]])->assertStatus(422);
         $this->assertEqualsCanonicalizing([$store->id], $self->stores()->pluck('stores.id')->all());
 
-        // 只改姓名，或带着原样的角色和授权一起提交，都可以
+        // 只改姓名，或带着原样的分公司、角色和授权一起提交，都可以
         $this->putJson("/api/admin/users/{$self->id}", ['name' => '改过的名字'])->assertOk();
-        $this->putJson("/api/admin/users/{$self->id}", ['name' => '再改一次', 'roles' => ['账号管理员'], 'all_stores' => false,
+        $this->putJson("/api/admin/users/{$self->id}", ['name' => '再改一次', 'branch' => '深圳', 'roles' => ['账号管理员'], 'all_stores' => false,
             'store_ids' => [$store->id], 'all_warehouses' => true, 'warehouse_ids' => []])->assertOk();
         $this->assertSame('再改一次', $self->fresh()->name);
+        // 别人的分公司照常能改
+        $ops = $this->makeUser(['只读'], null, null, 'qa_ops3');
+        $this->putJson("/api/admin/users/{$ops->id}", ['branch' => '武汉'])->assertOk();
+        $this->assertSame('武汉', $ops->fresh()->branch);
 
         // 系统管理员也不能改自己
         $admin = $this->makeUser(['系统管理员'], null, null, 'qa_admin_self');
