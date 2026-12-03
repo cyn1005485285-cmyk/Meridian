@@ -82,7 +82,7 @@
                     </h4>
                     <div class="check-grid">
                         <label v-for="it in g.items" :key="it.key" class="check-chip" :class="{ off: current.is_admin }" :title="it.key">
-                            <input type="checkbox" :checked="has(it.key)" :disabled="current.is_admin" @change="toggle(it.key)">{{ it.label }}
+                            <input type="checkbox" :checked="has(it.key)" :aria-label="it.label" :disabled="current.is_admin" @change="toggle(it.key)">{{ it.label }}
                         </label>
                     </div>
                 </div>

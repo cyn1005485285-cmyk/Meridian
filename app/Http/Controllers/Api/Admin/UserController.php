@@ -36,13 +36,18 @@ class UserController extends Controller
     }
 
     /**
-     * 选项：全部角色（列表的「角色」筛选要用）、店铺、仓库、分公司。
-     * 非系统管理员在新建、编辑抽屉里看不到「系统管理员」角色（需求说明 v1.1 3.12），提交时接口同样拦截。
+     * 新建、编辑用户用的选项：可分配的角色、店铺、仓库、分公司。
+     * 非系统管理员拿不到「系统管理员」角色（需求说明 v1.1 3.12、2.4「没有权限的不显示，接口也不返回」），提交时接口同样拦截。
      */
-    public function options(): JsonResponse
+    public function options(Request $request): JsonResponse
     {
+        $roles = Role::query()->orderBy('id')->pluck('name');
+        if (! $this->isAdmin($request->user())) {
+            $roles = $roles->reject(fn (string $r) => $r === Permissions::ROLE_ADMIN)->values();
+        }
+
         return response()->json([
-            'roles' => Role::query()->orderBy('id')->pluck('name'),
+            'roles' => $roles,
             'stores' => Store::query()->orderBy('sort')->orderBy('id')->get(['id', 'code', 'name', 'platform', 'is_active']),
             'warehouses' => Warehouse::query()->orderBy('sort')->orderBy('id')->get(['id', 'name', 'kind', 'is_active']),
             'branches' => User::query()->whereNotNull('branch')->distinct()->orderBy('branch')->pluck('branch'),

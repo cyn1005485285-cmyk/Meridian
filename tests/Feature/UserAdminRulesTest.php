@@ -53,8 +53,8 @@ class UserAdminRulesTest extends TestCase
         $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['只读', '系统管理员']])
             ->assertForbidden()->assertJsonPath('message', $msg);
         $this->assertFalse($ops->fresh()->hasRole('系统管理员'));
-        // 选项里列出全部角色（列表的「角色」筛选要用；新建、编辑抽屉里对非管理员不显示「系统管理员」），提交时接口拦截
-        $this->assertContains('系统管理员', $this->getJson('/api/admin/users/options')->assertOk()->json('roles'));
+        // 非管理员拿到的角色选项里没有「系统管理员」（v1.1 3.12），提交时接口拦截
+        $this->assertNotContains('系统管理员', $this->getJson('/api/admin/users/options')->assertOk()->json('roles'));
 
         // 普通账号照常管理
         $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['销售运营']])->assertOk();

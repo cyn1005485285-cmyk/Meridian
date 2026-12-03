@@ -17,7 +17,7 @@
         </select>
         <select v-model="filter.role" class="select">
             <option value="">全部角色</option>
-            <option v-for="r in options.roles" :key="r" :value="r">{{ r }}</option>
+            <option v-for="r in filterRoles" :key="r" :value="r">{{ r }}</option>
         </select>
         <select v-model="filter.status" class="select">
             <option value="">全部状态</option>
@@ -109,7 +109,7 @@
         <Notice v-if="isSelf" type="warn">不能修改自己的角色、数据授权和分公司，只能改姓名；请让其他管理员操作。</Notice>
         <div class="check-grid">
             <label v-for="r in assignableRoles" :key="r" class="check-chip" :class="{ off: isSelf }" :title="isSelf ? '不能修改自己的角色' : ''">
-                <input v-model="form.roles" type="checkbox" :value="r" :disabled="isSelf">{{ r }}
+                <input v-model="form.roles" type="checkbox" :value="r" :aria-label="r" :disabled="isSelf">{{ r }}
             </label>
         </div>
 
@@ -125,7 +125,7 @@
             <div v-if="form.all_stores" class="note-box">可以看到全部店铺，以后新增的店铺也自动可见。</div>
             <div v-else class="check-grid">
                 <label v-for="s in storeChoices" :key="s.id" class="check-chip" :class="{ off: isSelf }">
-                    <input v-model="form.store_ids" type="checkbox" :value="s.id" :disabled="isSelf">{{ s.code }}
+                    <input v-model="form.store_ids" type="checkbox" :value="s.id" :aria-label="s.code" :disabled="isSelf">{{ s.code }}
                 </label>
             </div>
         </div>
@@ -140,7 +140,7 @@
             <div v-if="form.all_warehouses" class="note-box">可以看到全部仓库，以后新增的仓库也自动可见。</div>
             <div v-else class="check-grid">
                 <label v-for="w in warehouseChoices" :key="w.id" class="check-chip" :class="{ off: isSelf }">
-                    <input v-model="form.warehouse_ids" type="checkbox" :value="w.id" :disabled="isSelf">{{ w.name }}
+                    <input v-model="form.warehouse_ids" type="checkbox" :value="w.id" :aria-label="w.name" :disabled="isSelf">{{ w.name }}
                 </label>
             </div>
         </div>
@@ -242,8 +242,10 @@ const form = reactive(blank());
 
 /** 编辑自己：只能改姓名，分公司、角色、数据授权都不能改 */
 const isSelf = computed(() => !!editing.value && editing.value.id === auth.user?.id);
-/** 非系统管理员看不到「系统管理员」角色选项（需求说明 v1.1 3.12）；列表上方的「角色」筛选照常列出 */
+/** 可分配的角色：接口对非系统管理员不返回「系统管理员」（需求说明 v1.1 3.12） */
 const assignableRoles = computed(() => options.roles.filter((r) => r !== ADMIN_ROLE || auth.isAdmin));
+/** 列表上方的「角色」筛选：可分配的角色，加上列表里用户已有的角色（原型里非管理员也能按「系统管理员」筛选） */
+const filterRoles = computed(() => Array.from(new Set([...options.roles, ...users.value.flatMap((u) => u.roles)])));
 
 // 停用的店铺、仓库不再列出，已经授权的照常显示
 const storeChoices = computed(() => options.stores.filter((s) => s.is_active || form.store_ids.includes(s.id)));
