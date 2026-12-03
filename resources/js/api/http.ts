@@ -1,5 +1,5 @@
 import axios, { AxiosError } from 'axios';
-import { ElMessage } from 'element-plus';
+import { toast } from '@/composables/toast';
 import router from '@/router';
 
 /**
@@ -46,7 +46,7 @@ http.interceptors.response.use(
         } else if (status === 403 && error.response?.data?.reason === 'must_change_password') {
             router.replace({ name: 'change-password' });
         } else if (status === 419) {
-            ElMessage.error('页面已过期，请刷新后重试');
+            toast('页面已过期，请刷新后重试', 'error');
         }
         return Promise.reject(error);
     },

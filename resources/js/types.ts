@@ -10,6 +10,9 @@ export interface Profile {
     all_warehouses: boolean;
     store_count: number;
     warehouse_count: number;
+    /** 可见店铺代码、仓库名称；全部可见时为空 */
+    stores: string[];
+    warehouses: string[];
 }
 
 export interface UserRow {

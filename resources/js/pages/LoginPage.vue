@@ -1,60 +1,63 @@
 <template>
-    <div class="login-wrap">
-        <el-card class="login-card" shadow="always">
-            <div class="title">
-                <span class="logo">M</span>
-                <div>
-                    <h1>Meridian 运营系统</h1>
-                    <p class="muted">武汉 · 深圳 共用</p>
+    <div class="login-shell">
+        <LoginBrand />
+        <div class="login-panel">
+            <form class="login-card" novalidate @submit.prevent="submit">
+                <p class="eyebrow">SIGN IN</p>
+                <h1>登录 Meridian</h1>
+                <p class="sub">用管理员给你的账号登录；首次登录需要先修改初始密码</p>
+                <Notice v-if="error" type="bad">{{ error }}</Notice>
+                <div class="field">
+                    <label for="lg-user">账号</label>
+                    <input id="lg-user" v-model="username" class="input" placeholder="账号" autocomplete="username" autofocus>
                 </div>
-            </div>
-            <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="submit">
-                <el-form-item label="账号" prop="username">
-                    <el-input v-model="form.username" autocomplete="username" placeholder="请输入账号" size="large" prefix-icon="User" />
-                </el-form-item>
-                <el-form-item label="密码" prop="password">
-                    <el-input v-model="form.password" type="password" autocomplete="current-password" show-password
-                        placeholder="请输入密码" size="large" prefix-icon="Lock" @keyup.enter="submit" />
-                </el-form-item>
-                <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" class="err" />
-                <el-button type="primary" size="large" :loading="loading" class="btn" native-type="submit">登录</el-button>
-            </el-form>
-            <p class="muted foot">忘记密码请联系系统管理员重置</p>
-        </el-card>
+                <div class="field">
+                    <label for="lg-pwd">密码</label>
+                    <input id="lg-pwd" v-model="password" class="input" type="password" placeholder="密码" autocomplete="current-password">
+                </div>
+                <button class="btn primary" type="submit" :disabled="loading"><Icon name="arrow-right" />登录</button>
+                <div class="login-foot">连续输错 5 次密码，账号锁定 15 分钟；12 小时不操作自动退出。忘记密码请联系管理员重置。</div>
+            </form>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { FormInstance, FormRules } from 'element-plus';
+import LoginBrand from '@/components/LoginBrand.vue';
+import Notice from '@/components/ui/Notice.vue';
+import Icon from '@/components/ui/Icon.vue';
 import { errorText } from '@/api/http';
 import { useAuth } from '@/stores/auth';
 
+/** 登录（需求说明「已确认 v1」3.9） */
 const auth = useAuth();
-const router = useRouter();
 const route = useRoute();
-const formRef = ref<FormInstance>();
-const form = reactive({ username: '', password: '' });
-const rules: FormRules = {
-    username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
-    password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-};
-const loading = ref(false);
+const router = useRouter();
+const username = ref('');
+const password = ref('');
 const error = ref('');
+const loading = ref(false);
 
 async function submit() {
-    if (!(await formRef.value?.validate().catch(() => false))) return;
+    if (!username.value.trim() || !password.value) {
+        error.value = '请输入账号和密码';
+        return;
+    }
     loading.value = true;
     error.value = '';
     try {
-        const user = await auth.login(form.username.trim(), form.password);
+        const user = await auth.login(username.value.trim(), password.value);
         if (user.must_change_password) {
-            router.replace({ name: 'change-password' });
-        } else {
-            const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/';
-            router.replace(redirect);
+            await router.replace({ name: 'change-password' });
+            return;
         }
+        // 回到登录前要去的页面；没有或没有权限时进菜单里第一个有权限的页面
+        const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '';
+        const target = redirect.startsWith('/') && !redirect.startsWith('//') ? router.resolve(redirect) : null;
+        if (target && target.name && auth.canOpen(target.meta)) await router.replace(target.fullPath);
+        else await router.replace({ name: 'home' });
     } catch (e) {
         error.value = errorText(e);
     } finally {
@@ -62,15 +65,3 @@ async function submit() {
     }
 }
 </script>
-
-<style scoped>
-.login-wrap { min-height: 100vh; display: grid; place-items: center; background: linear-gradient(135deg, #1f2d3d 0%, #2b4a6f 100%); padding: 16px; }
-.login-card { width: 100%; max-width: 380px; }
-.title { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
-.title h1 { margin: 0; font-size: 20px; }
-.title p { margin: 2px 0 0; font-size: 13px; }
-.logo { width: 40px; height: 40px; border-radius: 8px; background: #409eff; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
-.btn { width: 100%; margin-top: 4px; }
-.err { margin-bottom: 12px; }
-.foot { text-align: center; font-size: 12px; margin: 16px 0 0; }
-</style>

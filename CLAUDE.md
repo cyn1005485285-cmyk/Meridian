@@ -4,7 +4,8 @@
 
 ## 技术栈
 - 后端：Laravel 13（PHP 8.3+，开发用 8.4）、MySQL 8.0+（正式用 8.4 LTS）。队列、缓存、会话都用数据库，一期不依赖 Redis。
-- 前端：Vue 3 + TypeScript + Vite + Element Plus + Pinia，源码在 `resources/js/`，构建产物在 `public/build/`（不进 Git，发布包里带）。
+- 前端：Vue 3 + TypeScript + Vite + Pinia，源码在 `resources/js/`，构建产物在 `public/build/`（不进 Git，发布包里带）。
+- 界面：按需求说明「已确认 v1」2.4，沿用规划包样式。`resources/css/meridian-base.css`（规划包原样）和 `meridian-proto.css`（v1 原型补充部件）都不改；页面用这两份里的 class 写，通用部件在 `resources/js/components/ui/`（抽屉弹窗、确认、提示、页头等），图标在 `resources/svg/icons.svg`。不用 Element Plus。原型里没有的部件先请产品在原型里补、经用户确认，开发不自行设计。
 - 登录：同域 Session + CSRF（`web` 守卫），没有用 Sanctum。权限：spatie/laravel-permission。
 
 ## 常用命令
@@ -19,7 +20,9 @@ php artisan test                       # PHPUnit（MySQL 库 meridian_test）
 ```
 
 ## 代码结构
-- `app/Support/Permissions.php`：权限点清单和内置角色的初始权限。新增功能时先在这里加权限点，再运行 `php artisan db:seed --class=PermissionSeeder`。系统管理员通过 `Gate::before` 拥有全部权限。
+- `app/Support/Permissions.php`：权限点清单和内置角色的初始权限（需求说明 v1 2.1）。新增功能时先在这里加权限点，再运行 `php artisan db:seed --class=PermissionSeeder`。
+  - 系统管理员通过 `Gate::before` 拥有全部权限；「角色与权限」不是权限点，接口用 `admin` 中间件按是否持有「系统管理员」角色判断。
+  - seed 会删除清单里已经去掉的权限点。内置角色的初始权限只在角色第一次创建时写入；已在用的库要调整内置角色的默认勾选，另写迁移（参考 `2026_12_03_200000_apply_v1_permission_defaults.php`，只加不减）。
 - `app/Services/DataScope.php`：数据范围（订单按店铺、库存按仓库授权）。所有订单、动销、库存查询都必须经过它。
 - `app/Services/Import/`：发货情况表、可用库存表、商品清单的导入（上传 → 预览 → 确认入库 → 可撤销）。
 - `app/Services/Shipping/OrderRules.php`：计单规则和出库行唯一键；`LineClassifier.php`：行类别（正常/补发/送测/非真实发货/无公司SKU）。

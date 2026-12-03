@@ -1,0 +1,8 @@
+/*
+ * 页面样式（需求说明「已确认 v1」2.4 UI 与交互基准）：
+ * - meridian-base.css：用户提供的规划包 _资料/规划包/Meridian-Windows/public/style.css，原样，不要改；
+ * - meridian-proto.css：已确认 v1 原型补充的部件（产品/原型/assets/style.css），原样，不要改。
+ * 新页面先用这两份里的部件；需要原型里没有的部件时，先由产品在原型里补出来、经用户确认后再搬过来。
+ */
+@import './meridian-base.css';
+@import './meridian-proto.css';

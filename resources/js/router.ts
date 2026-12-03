@@ -1,49 +1,54 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-router';
 import { useAuth } from '@/stores/auth';
 
-/** 菜单与路由共用：meta.perm 为进入页面需要的权限（任一即可）；meta.adminOnly 表示只有系统管理员能进 */
-export const appRoutes: RouteRecordRaw[] = [
-    { path: '', name: 'home', component: () => import('@/pages/HomePage.vue'), meta: { title: '首页', icon: 'HomeFilled' } },
-    {
-        path: 'system/users', name: 'users', component: () => import('@/pages/system/UsersPage.vue'),
-        meta: { title: '用户管理', group: '系统管理', icon: 'User', perm: 'admin.users' },
-    },
-    {
-        path: 'system/roles', name: 'roles', component: () => import('@/pages/system/RolesPage.vue'),
-        meta: { title: '角色管理', group: '系统管理', icon: 'Avatar', adminOnly: true },
-    },
-    {
-        path: 'system/permissions', name: 'permissions', component: () => import('@/pages/system/PermissionsPage.vue'),
-        meta: { title: '权限管理', group: '系统管理', icon: 'Lock', adminOnly: true },
-    },
-];
-
+/**
+ * meta.title：页面标题（浏览器标签和顶栏面包屑）；meta.perm / meta.adminOnly：进入页面需要的权限，
+ * 和 menu.ts 保持一致。没有权限时不跳走，框架里显示「没有这个页面的权限」（需求说明 v1 3.11）。
+ */
 const router = createRouter({
     history: createWebHistory(),
     routes: [
         { path: '/login', name: 'login', component: () => import('@/pages/LoginPage.vue'), meta: { public: true, title: '登录' } },
-        { path: '/change-password', name: 'change-password', component: () => import('@/pages/ChangePasswordPage.vue'), meta: { title: '修改密码', bare: true } },
-        { path: '/', component: () => import('@/layouts/MainLayout.vue'), children: appRoutes },
-        { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/pages/NotFoundPage.vue'), meta: { public: true, title: '页面不存在' } },
+        { path: '/change-password', name: 'change-password', component: () => import('@/pages/ChangePasswordPage.vue'), meta: { title: '修改密码' } },
+        {
+            path: '/',
+            component: () => import('@/layouts/MainLayout.vue'),
+            children: [
+                // 首页不是页面：守卫里转到菜单里第一个有权限的页面，一个都没有时进欢迎页（需求说明 v1.1 3.11，D-欢迎页）
+                { path: '', name: 'home', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
+                { path: 'welcome', name: 'welcome', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
+                {
+                    path: 'system/users', name: 'users', component: () => import('@/pages/system/UsersPage.vue'),
+                    meta: { title: '用户管理', perm: 'admin.users' },
+                },
+                {
+                    path: 'system/roles', name: 'roles', component: () => import('@/pages/system/RolesPage.vue'),
+                    meta: { title: '角色与权限', adminOnly: true },
+                },
+                // 原来的「权限管理」并进了「角色与权限」的「权限总览」页签
+                { path: 'system/permissions', redirect: { name: 'roles', query: { tab: 'matrix' } } },
+            ],
+        },
+        { path: '/:pathMatch(.*)*', redirect: '/' },
     ],
 });
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to): Promise<boolean | RouteLocationRaw> => {
     const auth = useAuth();
     if (!auth.loaded) await auth.fetchMe();
     if (to.meta.public) {
         if (to.name === 'login' && auth.user) return { name: 'home' };
         return true;
     }
-    if (!auth.user) return { name: 'login', query: { redirect: to.fullPath } };
+    if (!auth.user) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } };
     if (auth.user.must_change_password && to.name !== 'change-password') return { name: 'change-password' };
-    if (!auth.canOpen(to.meta)) return { name: 'home', query: { denied: String(to.meta.title ?? '') } };
+    if (to.name === 'home') return { name: auth.firstPage() ?? 'welcome', replace: true };
     return true;
 });
 
 router.afterEach((to, _from, failure) => {
     if (failure) return; // 导航被取消（如有未保存的改动时选了「取消」），标题不变
-    document.title = `${to.meta.title ? `${String(to.meta.title)} - ` : ''}Meridian 运营系统`;
+    document.title = `${to.meta.title ? `${String(to.meta.title)} · ` : ''}Meridian`;
 });
 
 export default router;

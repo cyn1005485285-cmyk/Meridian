@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia';
 import http from '@/api/http';
+import { MENU } from '@/menu';
 import type { Profile } from '@/types';
+
+export const ADMIN_ROLE = '系统管理员';
 
 export const useAuth = defineStore('auth', {
     state: () => ({
@@ -8,7 +11,7 @@ export const useAuth = defineStore('auth', {
         loaded: false,
     }),
     getters: {
-        isAdmin: (s) => s.user?.roles.includes('系统管理员') ?? false,
+        isAdmin: (s) => s.user?.roles.includes(ADMIN_ROLE) ?? false,
     },
     actions: {
         can(permission: string | string[]): boolean {
@@ -20,6 +23,14 @@ export const useAuth = defineStore('auth', {
             if (meta?.adminOnly) return this.isAdmin;
             const perm = meta?.perm as string | string[] | undefined;
             return !perm || this.can(perm);
+        },
+        /** 登录后进入的页面：菜单里第一个有权限的页面；一个都没有时返回 null */
+        firstPage(): string | null {
+            for (const g of MENU) {
+                const item = g.items.find((i) => this.canOpen({ perm: i.perm, adminOnly: i.adminOnly }));
+                if (item) return item.name;
+            }
+            return null;
         },
         async fetchMe(): Promise<Profile | null> {
             try {

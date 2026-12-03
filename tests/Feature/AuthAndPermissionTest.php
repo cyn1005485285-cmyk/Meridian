@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\Permissions;
 use Spatie\Permission\Models\Role;
 use Tests\Support\XlsxFixture;
 use Tests\TestCase;
@@ -14,9 +15,16 @@ class AuthAndPermissionTest extends TestCase
         $u = $this->makeUser(['只读'], null, null, 'ro1');
         $u->forceFill(['must_change_password' => true])->save();
 
-        for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'wrong'])->assertStatus(422);
+        // 前 4 次：不区分账号和密码、不显示剩余次数；账号不存在时提示一样（需求说明 v1.1 3.9）
+        for ($i = 0; $i < 4; $i++) {
+            $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'wrong'])->assertStatus(422)
+                ->assertJsonPath('errors.username.0', '账号或密码错误');
         }
+        $this->postJson('/api/auth/login', ['username' => 'nobody', 'password' => 'wrong'])->assertStatus(422)
+            ->assertJsonPath('errors.username.0', '账号或密码错误');
+        // 第 5 次：直接提示已锁定
+        $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'wrong'])->assertStatus(422)
+            ->assertJsonPath('errors.username.0', fn ($m) => str_starts_with($m, '密码错误次数过多，账号已锁定到 '));
         $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'Passw0rd!'])
             ->assertStatus(422)->assertJsonPath('errors.username.0', fn ($m) => str_contains($m, '锁定'));
 
@@ -25,6 +33,16 @@ class AuthAndPermissionTest extends TestCase
         $this->getJson('/api/meta')->assertForbidden()->assertJsonPath('reason', 'must_change_password');
         $this->postJson('/api/auth/password', ['current_password' => 'Passw0rd!', 'password' => 'NewPass123', 'password_confirmation' => 'NewPass123'])->assertOk();
         $this->getJson('/api/meta')->assertOk();
+    }
+
+    public function test_profile_lists_visible_stores_and_warehouses_for_welcome_page(): void
+    {
+        $this->actingAs($this->makeUser([], ['OS-MR'], ['一诺美西'], 'nobody1'));
+        $this->getJson('/api/auth/me')->assertOk()
+            ->assertJsonPath('roles', [])->assertJsonPath('stores', ['OS-MR'])->assertJsonPath('warehouses', ['一诺美西']);
+
+        $this->actingAs($this->makeUser(['只读'], null, null, 'all1'));
+        $this->getJson('/api/auth/me')->assertJsonPath('all_stores', true)->assertJsonPath('stores', [])->assertJsonPath('warehouses', []);
     }
 
     public function test_guest_and_inactive_user_are_rejected(): void
@@ -71,7 +89,7 @@ class AuthAndPermissionTest extends TestCase
         $roles = $this->getJson('/api/admin/roles')->assertOk();
         $this->assertContains('财务', array_column($roles->json('roles'), 'name'));
         $finance = collect($roles->json('roles'))->firstWhere('name', '财务');
-        $this->assertEqualsCanonicalizing(['orders.view', 'orders.amount', 'orders.fill_amount', 'admin.fx', 'orders.export'], $finance['permissions']);
+        $this->assertEqualsCanonicalizing(Permissions::ROLES['财务'], $finance['permissions']);
         $this->putJson('/api/admin/roles/'.$finance['id'], ['permissions' => ['orders.view']])->assertOk();
         $this->deleteJson('/api/admin/roles/'.$finance['id'])->assertStatus(422);
 

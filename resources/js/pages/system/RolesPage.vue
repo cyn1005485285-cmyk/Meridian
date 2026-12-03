@@ -1,179 +1,281 @@
 <template>
-    <div class="page">
-        <div class="page-head">
+    <PageHead eyebrow="ROLES & PERMISSIONS" title="角色与权限" :sub="[`${roles.length} 个角色`, `${permCount} 个权限点`, '本页只有系统管理员能查看和修改，不是可分配的权限点']">
+        <template #actions>
+            <button class="btn primary" type="button" @click="openNew"><Icon name="plus" />新建角色</button>
+        </template>
+    </PageHead>
+
+    <div class="tabs-line" style="padding: 0; margin-bottom: 15px">
+        <button type="button" :class="{ on: tab === 'role' }" @click="setTab('role')">按角色设置</button>
+        <button type="button" :class="{ on: tab === 'matrix' }" @click="setTab('matrix')">权限总览</button>
+    </div>
+
+    <div v-if="tab === 'matrix'" class="card table-card">
+        <div class="table-head">
             <div>
-                <h2>角色管理</h2>
-                <div class="hint">角色决定能用哪些功能；数据范围（店铺、仓库）在「用户管理」里按人设置</div>
+                <h3 class="card-title">权限总览</h3>
+                <p class="card-sub">每个权限点在各角色的当前分配</p>
             </div>
-            <el-button type="primary" icon="Plus" @click="openCreate">新建角色</el-button>
+            <div class="page-actions" />
+        </div>
+        <div class="table-wrap">
+            <table class="data matrix">
+                <thead>
+                    <tr><th>分组</th><th>权限点</th><th>说明</th><th v-for="r in roles" :key="r.id" class="c">{{ r.name }}</th></tr>
+                </thead>
+                <tbody>
+                    <template v-for="g in groups" :key="g.name">
+                        <tr v-for="(it, i) in g.items" :key="it.key">
+                            <td><b v-if="!i">{{ g.name }}</b></td>
+                            <td class="mono">{{ it.key }}</td>
+                            <td>{{ it.label }}</td>
+                            <td v-for="r in roles" :key="r.id" class="c">
+                                <span v-if="r.is_admin || r.permissions.includes(it.key)" class="yes">✓</span><span v-else class="no">—</span>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div v-else-if="current" class="role-grid">
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h3 class="card-title">角色</h3>
+                    <p class="card-sub">内置角色不能删除、不能改名，可以改权限</p>
+                </div>
+            </div>
+            <div class="role-list">
+                <div v-for="r in roles" :key="r.id" class="role-item" :class="{ on: r.id === current.id }" @click="pick(r.id)">
+                    <span class="ico"><Icon :name="r.is_admin ? 'shield' : 'users'" /></span>
+                    <div class="main-t">
+                        <b>{{ r.name }}</b>
+                        <small>{{ r.builtin ? '内置' : '自定义' }} · {{ r.users_count }} 个用户 · {{ r.is_admin ? '全部' : r.permissions.length }} 项权限</small>
+                    </div>
+                </div>
+            </div>
         </div>
 
-        <el-table v-loading="loading" :data="roles" border stripe>
-            <el-table-column prop="name" label="角色" min-width="120">
-                <template #default="{ row }">
-                    <b>{{ row.name }}</b>
-                    <el-tag v-if="row.is_admin" size="small" type="danger" class="ml">全部权限</el-tag>
-                    <el-tag v-else-if="row.builtin" size="small" type="info" class="ml">内置</el-tag>
-                </template>
-            </el-table-column>
-            <el-table-column label="拥有的功能" min-width="360">
-                <template #default="{ row }">
-                    <span v-if="row.is_admin" class="muted">全部功能（固定，不能修改），包括以后新增的功能</span>
-                    <template v-else>
-                        <el-tag v-for="p in ordered(row.permissions)" :key="p" size="small" effect="plain" class="tag">{{ labelOf(p) }}</el-tag>
-                        <span v-if="!row.permissions.length" class="muted">未分配功能</span>
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h3 class="card-title">{{ current.name }} <Pill :type="current.builtin ? 'mute' : 'info'" no-dot>{{ current.builtin ? '内置' : '自定义' }}</Pill></h3>
+                    <p class="card-sub">{{ current.users_count }} 个用户使用这个角色</p>
+                </div>
+                <div class="page-actions">
+                    <template v-if="!current.builtin">
+                        <button class="btn sm" type="button" @click="openRename"><Icon name="edit" />改名</button>
+                        <button class="btn sm danger" type="button" @click="removeRole"><Icon name="trash" />删除角色</button>
                     </template>
-                </template>
-            </el-table-column>
-            <el-table-column prop="users_count" label="用户数" width="80" align="center" />
-            <el-table-column label="操作" width="200" fixed="right">
-                <template #default="{ row }">
-                    <el-button link type="primary" :disabled="row.is_admin" @click="openEdit(row.id)">设置权限</el-button>
-                    <el-button link type="primary" :disabled="row.builtin" @click="rename(row.id)">改名</el-button>
-                    <el-button link type="danger" :disabled="row.builtin || row.users_count > 0" @click="remove(row.id)">删除</el-button>
-                </template>
-            </el-table-column>
-        </el-table>
-        <p class="muted note">内置角色不能删除或改名，但可以调整权限；还有用户使用的角色不能删除。</p>
-
-        <el-drawer v-model="drawer" :title="editing ? `设置权限：${editing.name}` : '新建角色'" size="520px" :close-on-click-modal="false">
-            <el-form label-position="top">
-                <el-form-item v-if="!editing" label="角色名称" required>
-                    <el-input v-model="form.name" maxlength="30" placeholder="如：深圳物流主管" />
-                </el-form-item>
-                <el-form-item label="功能权限">
-                    <PermissionChecklist v-model="form.permissions" :groups="groups" />
-                </el-form-item>
-            </el-form>
-            <template #footer>
-                <el-button @click="drawer = false">取消</el-button>
-                <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-            </template>
-        </el-drawer>
+                </div>
+            </div>
+            <div class="card-body">
+                <Notice v-if="current.is_admin" type="good">系统管理员固定拥有全部权限，不能修改。只有系统管理员能把这个角色分配给别人。</Notice>
+                <div v-for="g in groups" :key="g.name" class="perm-group">
+                    <h4>
+                        <span>{{ g.name }}</span>
+                        <small>{{ g.items.filter((it) => has(it.key)).length }} / {{ g.items.length }}
+                            <template v-if="!current.is_admin"> · <a class="link" @click="setGroup(g, true)">全选</a> · <a class="link" @click="setGroup(g, false)">清空</a></template>
+                        </small>
+                    </h4>
+                    <div class="check-grid">
+                        <label v-for="it in g.items" :key="it.key" class="check-chip" :class="{ off: current.is_admin }" :title="it.key">
+                            <input type="checkbox" :checked="has(it.key)" :aria-label="it.label" :disabled="current.is_admin" @change="toggle(it.key)">{{ it.label }}
+                        </label>
+                    </div>
+                </div>
+                <div v-if="!current.is_admin" class="toolbar" style="margin: 6px 0 0">
+                    <button class="btn primary" type="button" :disabled="!dirty || saving" @click="savePerms"><Icon name="check" />保存权限</button>
+                    <button class="btn" type="button" :disabled="!dirty" @click="undo">撤回修改</button>
+                    <span class="muted tiny">{{ dirty ? '有未保存的修改' : '修改后点保存生效，并记操作日志' }}</span>
+                </div>
+            </div>
+        </div>
     </div>
+
+    <OverlayPanel v-if="nameDialog" mode="modal" :eyebrow="nameDialog.mode === 'new' ? 'NEW ROLE' : 'RENAME ROLE'"
+        :title="nameDialog.mode === 'new' ? '新建角色' : '角色改名'" :sub="nameDialog.mode === 'new' ? '新角色先没有任何权限，建好后勾选' : current?.name"
+        @close="nameDialog = null">
+        <div class="field">
+            <label for="role-name">{{ nameDialog.mode === 'new' ? '角色名称' : '新名称' }}<em>*</em></label>
+            <input id="role-name" v-model="nameDialog.value" class="input" placeholder="最多 30 个字" maxlength="30" @keydown.enter.prevent="saveName">
+        </div>
+        <div v-if="nameDialog.error" style="margin-top: 10px"><Notice type="bad">{{ nameDialog.error }}</Notice></div>
+        <template #foot>
+            <button class="btn" type="button" @click="nameDialog = null">取消</button>
+            <button class="btn primary" type="button" :disabled="saving" @click="saveName">{{ nameDialog.mode === 'new' ? '创建' : '保存' }}</button>
+        </template>
+    </OverlayPanel>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import PageHead from '@/components/ui/PageHead.vue';
+import Notice from '@/components/ui/Notice.vue';
+import Pill from '@/components/ui/Pill.vue';
+import Icon from '@/components/ui/Icon.vue';
+import OverlayPanel from '@/components/ui/OverlayPanel.vue';
 import http, { errorText } from '@/api/http';
-import { useAuth } from '@/stores/auth';
-import PermissionChecklist from '@/components/PermissionChecklist.vue';
+import { confirmDialog } from '@/composables/confirm';
+import { toast } from '@/composables/toast';
 import type { PermissionGroup, RoleRow } from '@/types';
 
-const auth = useAuth();
+/** 角色与权限（需求说明「已确认 v1」3.13）：只有系统管理员能进；按角色设置 + 权限总览两个页签 */
+const route = useRoute();
+const router = useRouter();
+
 const roles = ref<RoleRow[]>([]);
 const groups = ref<PermissionGroup[]>([]);
-const loading = ref(false);
-const labels = new Map<string, string>();
-const order = new Map<string, number>();
-
-function labelOf(key: string) {
-    return labels.get(key) ?? key;
+const permCount = computed(() => groups.value.reduce((n, g) => n + g.items.length, 0));
+const tab = computed(() => (route.query.tab === 'matrix' ? 'matrix' : 'role'));
+function setTab(t: 'role' | 'matrix') {
+    router.replace({ query: t === 'matrix' ? { tab: 'matrix' } : {} });
 }
 
-/** 按权限清单的分组顺序显示 */
-function ordered(keys: string[]) {
-    return [...keys].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+const currentId = ref<number | null>(null);
+const current = computed(() => roles.value.find((r) => r.id === currentId.value) ?? roles.value[0] ?? null);
+const draft = ref<Set<string>>(new Set());
+const saving = ref(false);
+
+const dirty = computed(() => {
+    const r = current.value;
+    if (!r || r.is_admin) return false;
+    return draft.value.size !== r.permissions.length || r.permissions.some((p) => !draft.value.has(p));
+});
+
+const has = (key: string) => !!current.value && (current.value.is_admin || draft.value.has(key));
+function resetDraft() {
+    draft.value = new Set(current.value?.permissions ?? []);
+}
+watch(current, resetDraft);
+
+function toggle(key: string) {
+    const s = new Set(draft.value);
+    if (s.has(key)) s.delete(key);
+    else s.add(key);
+    draft.value = s;
+}
+function setGroup(g: PermissionGroup, on: boolean) {
+    const s = new Set(draft.value);
+    g.items.forEach((it) => (on ? s.add(it.key) : s.delete(it.key)));
+    draft.value = s;
+}
+function undo() {
+    resetDraft();
 }
 
-async function load() {
-    loading.value = true;
+async function load(keepId?: number) {
     try {
         const { data } = await http.get('/admin/roles');
         roles.value = data.roles;
         groups.value = data.permission_groups;
-        for (const g of groups.value) {
-            for (const i of g.items) {
-                labels.set(i.key, `${g.name}·${i.label}`);
-                order.set(i.key, order.size);
-            }
-        }
+        currentId.value = keepId ?? currentId.value ?? roles.value[0]?.id ?? null;
+        resetDraft();
     } catch (e) {
-        ElMessage.error(errorText(e));
-    } finally {
-        loading.value = false;
+        toast(errorText(e), 'error');
     }
 }
-onMounted(load);
+onMounted(() => load());
 
-const drawer = ref(false);
-const editing = ref<RoleRow | null>(null);
-const saving = ref(false);
-const form = reactive({ name: '', permissions: [] as string[] });
-
-function openCreate() {
-    editing.value = null;
-    form.name = '';
-    form.permissions = [];
-    drawer.value = true;
+/** 有没保存的权限修改时，换角色、离开页面、刷新都先确认（需求说明 2.5，原型「放弃未保存的修改？」） */
+async function confirmDiscard(action: '切换' | '离开' = '离开'): Promise<boolean> {
+    const name = current.value?.name ?? '';
+    if (!dirty.value) return true;
+    return confirmDialog({
+        eyebrow: 'UNSAVED', title: '放弃未保存的修改？', sub: name,
+        message: `「${name}」的权限有修改还没保存，${action}后这些修改会丢失。`,
+        cancelText: '继续编辑', okText: '放弃修改', danger: true,
+    });
 }
-
-function byId(id: number): RoleRow | undefined {
-    return roles.value.find((r) => r.id === id);
+async function pick(id: number) {
+    if (id === current.value?.id || !(await confirmDiscard('切换'))) return;
+    currentId.value = id;
 }
-
-function openEdit(id: number) {
-    const row = byId(id);
-    if (!row) return;
-    editing.value = row;
-    form.name = row.name;
-    form.permissions = [...row.permissions];
-    drawer.value = true;
+onBeforeRouteLeave(() => confirmDiscard());
+function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (dirty.value) e.preventDefault();
 }
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
-async function save() {
-    if (!editing.value && !form.name.trim()) {
-        ElMessage.warning('请输入角色名称');
-        return;
-    }
+async function savePerms() {
+    const r = current.value;
+    if (!r) return;
     saving.value = true;
     try {
-        if (editing.value) {
-            await http.put(`/admin/roles/${editing.value.id}`, { permissions: form.permissions });
-        } else {
-            await http.post('/admin/roles', { name: form.name.trim(), permissions: form.permissions });
-        }
-        ElMessage.success('已保存，相关用户刷新页面后生效');
-        drawer.value = false;
-        await load();
-        await auth.fetchMe();
+        await http.put(`/admin/roles/${r.id}`, { permissions: Array.from(draft.value) });
+        toast(`已保存「${r.name}」的权限，操作日志已记录`);
+        await load(r.id);
     } catch (e) {
-        ElMessage.error(errorText(e));
+        toast(errorText(e), 'error');
     } finally {
         saving.value = false;
     }
 }
 
-async function rename(id: number) {
-    const row = byId(id);
-    if (!row) return;
+// ---------- 新建、改名、删除 ----------
+const nameDialog = ref<{ mode: 'new' | 'rename'; value: string; error: string } | null>(null);
+
+async function openNew() {
+    if (await confirmDiscard('切换')) nameDialog.value = { mode: 'new', value: '', error: '' };
+}
+function openRename() {
+    nameDialog.value = { mode: 'rename', value: current.value?.name ?? '', error: '' };
+}
+
+async function saveName() {
+    const d = nameDialog.value;
+    if (!d) return;
+    const name = d.value.trim();
+    if (!name) {
+        d.error = d.mode === 'new' ? '角色名称必填' : '名称必填';
+        return;
+    }
+    saving.value = true;
     try {
-        const { value } = await ElMessageBox.prompt('新的角色名称', `改名：${row.name}`, { inputValue: row.name, inputPattern: /^.{1,30}$/, inputErrorMessage: '1 到 30 个字' });
-        await http.put(`/admin/roles/${row.id}`, { name: value.trim() });
-        ElMessage.success('已改名');
-        await load();
+        if (d.mode === 'new') {
+            const { data } = await http.post('/admin/roles', { name, permissions: [] });
+            nameDialog.value = null;
+            toast(`已创建角色「${name}」`);
+            if (tab.value !== 'role') setTab('role');
+            await load(data.id);
+        } else if (current.value) {
+            if (name !== current.value.name) await http.put(`/admin/roles/${current.value.id}`, { name });
+            nameDialog.value = null;
+            toast('已改名，操作日志已记录');
+            await load(current.value.id);
+        }
     } catch (e) {
-        if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+        d.error = errorText(e);
+    } finally {
+        saving.value = false;
     }
 }
 
-async function remove(id: number) {
-    const row = byId(id);
-    if (!row) return;
+async function removeRole() {
+    const r = current.value;
+    if (!r) return;
+    if (r.users_count > 0) {
+        await confirmDialog({
+            eyebrow: 'DELETE ROLE', title: '不能删除', sub: r.name, noticeType: 'bad', okText: '知道了', cancelText: null,
+            message: `还有 ${r.users_count} 个用户使用这个角色，请先在用户管理里调整这些用户。`,
+        });
+        return;
+    }
+    const ok = await confirmDialog({
+        eyebrow: 'DELETE ROLE', title: '删除角色', sub: r.name, danger: true, okText: '确认删除', message: '删除后不能恢复。',
+    });
+    if (!ok) return;
     try {
-        await ElMessageBox.confirm(`删除角色「${row.name}」？`, '删除角色', { type: 'warning' });
-        await http.delete(`/admin/roles/${row.id}`);
-        ElMessage.success('已删除');
+        await http.delete(`/admin/roles/${r.id}`);
+        toast('已删除');
+        currentId.value = null;
         await load();
     } catch (e) {
-        if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
+        toast(errorText(e), 'error');
     }
 }
 </script>
-
-<style scoped>
-.ml { margin-left: 6px; }
-.tag { margin: 2px 4px 2px 0; }
-.note { font-size: 12px; margin-top: 8px; }
-</style>

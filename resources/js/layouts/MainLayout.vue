@@ -1,118 +1,96 @@
 <template>
-    <el-container class="shell">
-        <el-aside :width="collapsed ? '64px' : '208px'" class="aside">
-            <div class="brand" @click="router.push({ name: 'home' })">
-                <span class="logo">M</span>
-                <span v-show="!collapsed" class="brand-name">Meridian 运营系统</span>
+    <div class="app-shell">
+        <aside class="sidebar" :class="{ open: navOpen }">
+            <BrandMark />
+            <div class="org">
+                <span class="org-avatar">{{ user?.branch ? user.branch.slice(0, 1) : 'M' }}</span>
+                <div class="org-copy">
+                    <strong>{{ user?.branch || '总部' }} · {{ user?.roles.join('、') || '无角色' }}</strong>
+                    <small><span class="live-dot" />店铺 {{ scopeText(user?.all_stores, user?.store_count) }} · 仓库 {{ scopeText(user?.all_warehouses, user?.warehouse_count) }}</small>
+                </div>
             </div>
-            <el-menu :default-active="String(route.name)" :collapse="collapsed" router background-color="#1f2d3d"
-                text-color="#bfcbd9" active-text-color="#ffffff" class="menu">
-                <template v-for="item in menu" :key="item.key">
-                    <el-sub-menu v-if="item.children" :index="item.key">
-                        <template #title>
-                            <el-icon><component :is="item.icon" /></el-icon>
-                            <span>{{ item.title }}</span>
-                        </template>
-                        <el-menu-item v-for="c in item.children" :key="c.key" :index="c.key" :route="{ name: c.key }">
-                            <el-icon><component :is="c.icon" /></el-icon>
-                            <span>{{ c.title }}</span>
-                        </el-menu-item>
-                    </el-sub-menu>
-                    <el-menu-item v-else :index="item.key" :route="{ name: item.key }">
-                        <el-icon><component :is="item.icon" /></el-icon>
-                        <template #title>{{ item.title }}</template>
-                    </el-menu-item>
+            <nav class="nav">
+                <template v-for="g in menu" :key="g.label">
+                    <div class="nav-label">{{ g.label }}</div>
+                    <router-link v-for="i in g.items" :key="i.name" class="nav-item" :class="{ active: route.name === i.name }" :to="{ name: i.name }">
+                        <Icon :name="i.icon" /><span>{{ i.title }}</span>
+                    </router-link>
                 </template>
-            </el-menu>
-        </el-aside>
-        <el-container>
-            <el-header class="header">
-                <el-button text :icon="collapsed ? 'Expand' : 'Fold'" @click="collapsed = !collapsed" />
-                <span class="crumb">{{ route.meta.group ? `${route.meta.group} / ` : '' }}{{ route.meta.title }}</span>
-                <div class="spacer" />
-                <el-dropdown trigger="click" @command="onCommand">
-                    <span class="user">
-                        <el-icon><UserFilled /></el-icon>
-                        {{ auth.user?.name }}
-                        <span class="muted">（{{ auth.user?.roles.join('、') || '未分配角色' }}{{ auth.user?.branch ? ` · ${auth.user.branch}` : '' }}）</span>
-                        <el-icon><ArrowDown /></el-icon>
-                    </span>
-                    <template #dropdown>
-                        <el-dropdown-menu>
-                            <el-dropdown-item command="password" icon="Key">修改密码</el-dropdown-item>
-                            <el-dropdown-item command="logout" icon="SwitchButton" divided>退出登录</el-dropdown-item>
-                        </el-dropdown-menu>
-                    </template>
-                </el-dropdown>
-            </el-header>
-            <el-main class="main">
-                <router-view />
-            </el-main>
-        </el-container>
-    </el-container>
+            </nav>
+        </aside>
+
+        <div class="workspace" @click="navOpen && (navOpen = false)">
+            <header class="topbar">
+                <button class="mobile-menu" type="button" aria-label="打开菜单" @click.stop="navOpen = !navOpen"><Icon name="menu" /></button>
+                <div class="crumb">
+                    <span class="crumb-root">工作台</span><span class="crumb-sep">/</span><span>{{ route.meta.title }}</span>
+                </div>
+                <div class="top-actions">
+                    <div ref="chip" class="user-chip" @click="userMenu = !userMenu">
+                        <span class="avatar">{{ user?.name.slice(0, 1) }}</span>
+                        <span class="who"><b>{{ user?.name }}</b><small>{{ user?.username }}</small></span>
+                        <div v-if="userMenu" class="menu-pop" @click.stop>
+                            <button type="button" @click="goPassword"><Icon name="key" />修改密码</button>
+                            <div class="sep" />
+                            <button type="button" @click="logout"><Icon name="logout" />退出登录</button>
+                        </div>
+                    </div>
+                </div>
+            </header>
+            <main class="main">
+                <div :key="route.path" class="page">
+                    <router-view v-if="auth.canOpen(route.meta)" />
+                    <NoPermission v-else />
+                </div>
+            </main>
+        </div>
+    </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { appRoutes } from '@/router';
+import BrandMark from '@/components/BrandMark.vue';
+import NoPermission from '@/components/NoPermission.vue';
+import Icon from '@/components/ui/Icon.vue';
+import { MENU } from '@/menu';
 import { useAuth } from '@/stores/auth';
 
-interface MenuItem {
-    key: string;
-    title: string;
-    icon: string;
-    children?: MenuItem[];
-}
-
+/** 整体框架（需求说明「已确认 v1」3.11、2.4）：深绿侧栏 + 顶栏 + 内容区 */
+const auth = useAuth();
 const route = useRoute();
 const router = useRouter();
-const auth = useAuth();
-const collapsed = ref(false);
+const user = computed(() => auth.user);
 
-/** 菜单按权限生成：没有权限的页面不显示；同一分组的页面收进子菜单 */
-const menu = computed<MenuItem[]>(() => {
-    const out: MenuItem[] = [];
-    const groups = new Map<string, MenuItem>();
-    for (const r of appRoutes) {
-        if (!auth.canOpen(r.meta)) continue;
-        const item: MenuItem = { key: String(r.name), title: String(r.meta?.title), icon: String(r.meta?.icon ?? 'Document') };
-        const group = r.meta?.group as string | undefined;
-        if (!group) {
-            out.push(item);
-            continue;
-        }
-        let g = groups.get(group);
-        if (!g) {
-            g = { key: `group:${group}`, title: group, icon: 'Setting', children: [] };
-            groups.set(group, g);
-            out.push(g);
-        }
-        g.children!.push(item);
-    }
-    return out;
-});
+const menu = computed(() => MENU
+    .map((g) => ({ label: g.label, items: g.items.filter((i) => auth.canOpen({ perm: i.perm, adminOnly: i.adminOnly })) }))
+    .filter((g) => g.items.length > 0));
 
-async function onCommand(cmd: string) {
-    if (cmd === 'password') {
-        router.push({ name: 'change-password' });
-    } else if (cmd === 'logout') {
-        await auth.logout();
-        router.replace({ name: 'login' });
-    }
+function scopeText(all: boolean | undefined, count: number | undefined): string {
+    return all ? '全部' : `${count ?? 0} 个`;
+}
+
+// 窄屏时侧栏收起，点顶栏左侧按钮展开；切换页面后收起
+const navOpen = ref(false);
+watch(() => route.fullPath, () => { navOpen.value = false; });
+
+// 右上角用户菜单：点别处收起
+const userMenu = ref(false);
+const chip = ref<HTMLElement>();
+function onDocClick(e: MouseEvent) {
+    if (userMenu.value && chip.value && !chip.value.contains(e.target as Node)) userMenu.value = false;
+}
+onMounted(() => document.addEventListener('click', onDocClick));
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick));
+
+function goPassword() {
+    userMenu.value = false;
+    router.push({ name: 'change-password' });
+}
+
+async function logout() {
+    userMenu.value = false;
+    await auth.logout();
+    router.replace({ name: 'login' });
 }
 </script>
-
-<style scoped>
-.shell { height: 100vh; }
-.aside { background: var(--mx-aside); transition: width 0.2s; overflow-x: hidden; }
-.brand { height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 16px; color: #fff; cursor: pointer; white-space: nowrap; }
-.logo { width: 30px; height: 30px; border-radius: 6px; background: #409eff; display: grid; place-items: center; font-weight: 700; flex: none; }
-.brand-name { font-weight: 600; }
-.menu { border-right: none; }
-.header { display: flex; align-items: center; gap: 8px; background: #fff; border-bottom: 1px solid #e4e7ed; height: 56px; }
-.crumb { font-size: 14px; color: #606266; }
-.spacer { flex: 1; }
-.user { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 14px; }
-.main { padding: 0; overflow: auto; }
-</style>
