@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
+use App\Models\Store;
 use App\Models\User;
+use App\Models\Warehouse;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
-/** 用户、角色管理的保护规则（测试第一批反馈 B-1、B-2、B-3、B-6） */
+/** 用户、角色管理的保护规则（测试第一批反馈 B-1、B-2、B-3、B-6，以及 Q-A：系统管理员账号和角色的保护） */
 class UserAdminRulesTest extends TestCase
 {
     private function accountAdmin(): User
@@ -18,20 +20,86 @@ class UserAdminRulesTest extends TestCase
         return $this->makeUser(['账号管理员'], null, null, 'qa_useradmin');
     }
 
-    public function test_cannot_deactivate_the_only_active_admin_via_edit_form(): void
+    public function test_non_admin_cannot_edit_deactivate_or_reset_an_admin(): void
     {
         $admin = $this->makeUser(['系统管理员'], null, null, 'only_admin');
         $this->actingAs($this->accountAdmin());
+        $msg = '只有系统管理员才能修改系统管理员的账号';
 
-        // 编辑弹窗：带着角色一起提交，只关掉「启用」
+        // 编辑弹窗、「停用」按钮、去掉管理员角色、只改姓名，都要被拦
         $this->putJson("/api/admin/users/{$admin->id}", ['name' => 'x', 'roles' => ['系统管理员'], 'is_active' => false])
-            ->assertStatus(422)->assertJsonPath('errors.is_active.0', '至少要保留一个启用的系统管理员');
-        // 「停用」按钮：只带 is_active
-        $this->putJson("/api/admin/users/{$admin->id}", ['is_active' => false])->assertStatus(422);
-        // 去掉管理员角色
-        $this->putJson("/api/admin/users/{$admin->id}", ['roles' => ['只读']])
-            ->assertStatus(422)->assertJsonPath('errors.roles.0', '至少要保留一个启用的系统管理员');
-        $this->assertTrue($admin->fresh()->is_active);
+            ->assertForbidden()->assertJsonPath('message', $msg);
+        $this->putJson("/api/admin/users/{$admin->id}", ['is_active' => false])->assertForbidden();
+        $this->putJson("/api/admin/users/{$admin->id}", ['roles' => ['只读']])->assertForbidden();
+        $this->putJson("/api/admin/users/{$admin->id}", ['name' => '改名'])->assertForbidden();
+        $this->postJson("/api/admin/users/{$admin->id}/reset-password")
+            ->assertForbidden()->assertJsonPath('message', '只有系统管理员才能重置系统管理员的密码');
+
+        $admin->refresh();
+        $this->assertTrue($admin->is_active);
+        $this->assertSame('only_admin', $admin->name);
+        $this->assertTrue($admin->hasRole('系统管理员'));
+    }
+
+    public function test_only_admin_can_assign_the_admin_role(): void
+    {
+        $ops = $this->makeUser(['只读'], null, null, 'qa_ops2');
+        $this->actingAs($this->accountAdmin());
+        $msg = '只有系统管理员才能分配「系统管理员」角色';
+
+        $this->postJson('/api/admin/users', ['username' => 'qa_new_admin', 'name' => '新管理员', 'roles' => ['系统管理员']])
+            ->assertForbidden()->assertJsonPath('message', $msg);
+        $this->assertNull(User::query()->where('username', 'qa_new_admin')->first());
+        $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['只读', '系统管理员']])
+            ->assertForbidden()->assertJsonPath('message', $msg);
+        $this->assertFalse($ops->fresh()->hasRole('系统管理员'));
+        // 分配角色时的选项里不出现「系统管理员」
+        $this->assertNotContains('系统管理员', $this->getJson('/api/admin/users/options')->assertOk()->json('roles'));
+
+        // 普通账号照常管理
+        $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['销售运营']])->assertOk();
+        $this->postJson("/api/admin/users/{$ops->id}/reset-password")->assertOk();
+        $this->postJson('/api/admin/users', ['username' => 'qa_new_ops', 'name' => '新运营', 'roles' => ['销售运营']])->assertCreated();
+
+        // 系统管理员可以分配
+        $this->actingAs($this->makeUser(['系统管理员'], null, null, 'qa_admin'));
+        $this->assertContains('系统管理员', $this->getJson('/api/admin/users/options')->json('roles'));
+        $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['系统管理员']])->assertOk();
+        $this->assertTrue($ops->fresh()->hasRole('系统管理员'));
+    }
+
+    public function test_nobody_can_change_own_roles_or_data_scope(): void
+    {
+        $store = Store::query()->orderBy('id')->first();
+        $other = Store::query()->orderBy('id')->skip(1)->first();
+        $self = $this->accountAdmin();
+        $self->forceFill(['all_stores' => false])->save();
+        $self->stores()->sync([$store->id]);
+        $this->actingAs($self);
+        $msg = '不能修改自己的角色和数据授权，请让其他有权限的人修改';
+
+        $this->putJson("/api/admin/users/{$self->id}", ['roles' => ['账号管理员', '只读']])
+            ->assertStatus(422)->assertJsonPath('errors.roles.0', $msg);
+        $this->putJson("/api/admin/users/{$self->id}", ['all_stores' => true])->assertStatus(422)->assertJsonPath('errors.all_stores.0', $msg);
+        $this->putJson("/api/admin/users/{$self->id}", ['store_ids' => [$store->id, $other->id]])->assertStatus(422);
+        $this->putJson("/api/admin/users/{$self->id}", ['all_warehouses' => false])->assertStatus(422);
+        $this->putJson("/api/admin/users/{$self->id}", ['warehouse_ids' => [Warehouse::query()->value('id')]])->assertStatus(422);
+        $this->assertEqualsCanonicalizing([$store->id], $self->stores()->pluck('stores.id')->all());
+
+        // 只改姓名，或带着原样的角色和授权一起提交，都可以
+        $this->putJson("/api/admin/users/{$self->id}", ['name' => '改过的名字'])->assertOk();
+        $this->putJson("/api/admin/users/{$self->id}", ['name' => '再改一次', 'roles' => ['账号管理员'], 'all_stores' => false,
+            'store_ids' => [$store->id], 'all_warehouses' => true, 'warehouse_ids' => []])->assertOk();
+        $this->assertSame('再改一次', $self->fresh()->name);
+
+        // 系统管理员也不能改自己
+        $admin = $this->makeUser(['系统管理员'], null, null, 'qa_admin_self');
+        $this->actingAs($admin);
+        $this->putJson("/api/admin/users/{$admin->id}", ['roles' => ['只读']])->assertStatus(422)->assertJsonPath('errors.roles.0', $msg);
+        $this->putJson("/api/admin/users/{$admin->id}", ['all_warehouses' => false])->assertStatus(422);
+        $this->putJson("/api/admin/users/{$admin->id}", ['is_active' => false])
+            ->assertStatus(422)->assertJsonPath('errors.is_active.0', '不能停用自己的账号');
+        $this->assertTrue($admin->fresh()->hasRole('系统管理员'));
     }
 
     public function test_can_reactivate_a_deactivated_admin_when_only_one_active(): void
