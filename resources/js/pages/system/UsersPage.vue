@@ -108,8 +108,8 @@
         <div class="section-title">角色 <small>可以选多个，权限取并集</small></div>
         <Notice v-if="isSelf" type="warn">不能修改自己的角色、数据授权和分公司，只能改姓名；请让其他管理员操作。</Notice>
         <div class="check-grid">
-            <label v-for="r in options.roles" :key="r" class="check-chip" :class="{ off: roleLocked(r) }" :title="roleLockReason(r)">
-                <input v-model="form.roles" type="checkbox" :value="r" :disabled="roleLocked(r)">{{ r }}
+            <label v-for="r in assignableRoles" :key="r" class="check-chip" :class="{ off: isSelf }" :title="isSelf ? '不能修改自己的角色' : ''">
+                <input v-model="form.roles" type="checkbox" :value="r" :disabled="isSelf">{{ r }}
             </label>
         </div>
 
@@ -242,8 +242,8 @@ const form = reactive(blank());
 
 /** 编辑自己：只能改姓名，分公司、角色、数据授权都不能改 */
 const isSelf = computed(() => !!editing.value && editing.value.id === auth.user?.id);
-const roleLocked = (r: string) => isSelf.value || (r === ADMIN_ROLE && !auth.isAdmin);
-const roleLockReason = (r: string) => (isSelf.value ? '不能修改自己的角色' : r === ADMIN_ROLE && !auth.isAdmin ? '只有系统管理员能分配系统管理员角色' : '');
+/** 非系统管理员看不到「系统管理员」角色选项（需求说明 v1.1 3.12）；列表上方的「角色」筛选照常列出 */
+const assignableRoles = computed(() => options.roles.filter((r) => r !== ADMIN_ROLE || auth.isAdmin));
 
 // 停用的店铺、仓库不再列出，已经授权的照常显示
 const storeChoices = computed(() => options.stores.filter((s) => s.is_active || form.store_ids.includes(s.id)));

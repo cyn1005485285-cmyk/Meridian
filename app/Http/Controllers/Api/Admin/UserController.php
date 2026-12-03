@@ -36,8 +36,8 @@ class UserController extends Controller
     }
 
     /**
-     * 分配授权用的选项：全部角色、店铺、仓库。
-     * 「系统管理员」角色也列出：页面上对非管理员显示为不可勾选（需求说明 v1 3.12），提交时接口同样拦截。
+     * 选项：全部角色（列表的「角色」筛选要用）、店铺、仓库、分公司。
+     * 非系统管理员在新建、编辑抽屉里看不到「系统管理员」角色（需求说明 v1.1 3.12），提交时接口同样拦截。
      */
     public function options(): JsonResponse
     {
@@ -143,7 +143,7 @@ class UserController extends Controller
                 default => $now === (string) $data[$field],
             };
             if (! $same) {
-                throw ValidationException::withMessages([$field => '不能修改自己的角色、数据授权和分公司，请让其他管理员操作']);
+                throw ValidationException::withMessages([$field => '不能修改自己的角色、数据授权和分公司，只能改姓名；请让其他管理员操作']);
             }
         }
     }

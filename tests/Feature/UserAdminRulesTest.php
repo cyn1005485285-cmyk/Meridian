@@ -53,7 +53,7 @@ class UserAdminRulesTest extends TestCase
         $this->putJson("/api/admin/users/{$ops->id}", ['roles' => ['只读', '系统管理员']])
             ->assertForbidden()->assertJsonPath('message', $msg);
         $this->assertFalse($ops->fresh()->hasRole('系统管理员'));
-        // 选项里列出「系统管理员」（页面上对非管理员不可勾选），提交时接口拦截
+        // 选项里列出全部角色（列表的「角色」筛选要用；新建、编辑抽屉里对非管理员不显示「系统管理员」），提交时接口拦截
         $this->assertContains('系统管理员', $this->getJson('/api/admin/users/options')->assertOk()->json('roles'));
 
         // 普通账号照常管理
@@ -76,7 +76,7 @@ class UserAdminRulesTest extends TestCase
         $self->forceFill(['all_stores' => false, 'branch' => '深圳'])->save();
         $self->stores()->sync([$store->id]);
         $this->actingAs($self);
-        $msg = '不能修改自己的角色、数据授权和分公司，请让其他管理员操作';
+        $msg = '不能修改自己的角色、数据授权和分公司，只能改姓名；请让其他管理员操作';
 
         $this->putJson("/api/admin/users/{$self->id}", ['branch' => '武汉'])->assertStatus(422)->assertJsonPath('errors.branch.0', $msg);
         $this->putJson("/api/admin/users/{$self->id}", ['branch' => null])->assertStatus(422);

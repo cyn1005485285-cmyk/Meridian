@@ -14,7 +14,9 @@ const router = createRouter({
             path: '/',
             component: () => import('@/layouts/MainLayout.vue'),
             children: [
-                { path: '', name: 'home', component: () => import('@/pages/NoPagesPage.vue'), meta: { title: '工作台' } },
+                // 首页不是页面：守卫里转到菜单里第一个有权限的页面，一个都没有时进欢迎页（需求说明 v1.1 3.11，D-欢迎页）
+                { path: '', name: 'home', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
+                { path: 'welcome', name: 'welcome', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
                 {
                     path: 'system/users', name: 'users', component: () => import('@/pages/system/UsersPage.vue'),
                     meta: { title: '用户管理', perm: 'admin.users' },
@@ -40,11 +42,7 @@ router.beforeEach(async (to): Promise<boolean | RouteLocationRaw> => {
     }
     if (!auth.user) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } };
     if (auth.user.must_change_password && to.name !== 'change-password') return { name: 'change-password' };
-    // 首页：进入菜单里第一个有权限的页面；一个都没有时留在首页，显示说明
-    if (to.name === 'home') {
-        const first = auth.firstPage();
-        if (first) return { name: first };
-    }
+    if (to.name === 'home') return { name: auth.firstPage() ?? 'welcome', replace: true };
     return true;
 });
 
