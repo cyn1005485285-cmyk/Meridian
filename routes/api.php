@@ -73,13 +73,14 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::put('users/{user}', [UserController::class, 'update']);
                 Route::post('users/{user}/reset-password', [UserController::class, 'resetPassword']);
             });
-            Route::middleware('permission:admin.roles')->group(function () {
+            // 角色与权限只有系统管理员能查看和修改（用户 2026-12-03 确认）
+            Route::middleware('admin:角色与权限')->group(function () {
                 Route::get('roles', [RoleController::class, 'index']);
                 Route::post('roles', [RoleController::class, 'store']);
                 Route::put('roles/{role}', [RoleController::class, 'update']);
                 Route::delete('roles/{role}', [RoleController::class, 'destroy']);
             });
-            Route::get('roles/options', [RoleController::class, 'options'])->middleware('permission:admin.users|admin.roles');
+            Route::get('roles/options', [RoleController::class, 'options'])->middleware('permission:admin.users');
             Route::middleware('permission:admin.master')->group(function () {
                 Route::get('stores', [MasterDataController::class, 'stores']);
                 Route::post('stores', [MasterDataController::class, 'saveStore']);

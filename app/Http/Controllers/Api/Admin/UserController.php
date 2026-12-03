@@ -21,7 +21,7 @@ use Spatie\Permission\Models\Role;
  * 用户与数据授权：角色、可见店铺、可见仓库。
  * 保护规则（用户 2026-12-03 确认）：
  * - 只有系统管理员能分配或去掉「系统管理员」角色，能编辑、停用、重置系统管理员账号；
- * - 任何人都不能修改自己的角色和数据授权。
+ * - 任何人都不能修改自己的分公司、角色和数据授权，自己只能改姓名。
  */
 class UserController extends Controller
 {
@@ -120,13 +120,15 @@ class UserController extends Controller
     }
 
     /**
-     * 任何人都不能修改自己的角色和数据授权。提交的值和现在一样不算修改（编辑自己的姓名时表单可能原样带上这些字段）。
+     * 任何人都不能修改自己的分公司、角色和数据授权，自己只能改姓名。
+     * 提交的值和现在一样不算修改（编辑自己的姓名时表单可能原样带上这些字段）。
      *
      * @param  array<string, mixed>  $data
      */
     private function assertNotChangingOwnScope(User $self, array $data): void
     {
         $current = [
+            'branch' => (string) $self->branch,
             'roles' => $self->getRoleNames()->all(),
             'all_stores' => $self->all_stores,
             'store_ids' => $self->stores()->pluck('stores.id')->all(),
@@ -137,9 +139,13 @@ class UserController extends Controller
             if (! array_key_exists($field, $data)) {
                 continue;
             }
-            $same = is_array($now) ? $this->sameSet($now, $data[$field]) : $now === (bool) $data[$field];
+            $same = match (true) {
+                is_array($now) => $this->sameSet($now, $data[$field]),
+                is_bool($now) => $now === (bool) $data[$field],
+                default => $now === (string) $data[$field],
+            };
             if (! $same) {
-                throw ValidationException::withMessages([$field => '不能修改自己的角色和数据授权，请让其他有权限的人修改']);
+                throw ValidationException::withMessages([$field => '不能修改自己的分公司、角色和数据授权，请让其他有权限的人修改']);
             }
         }
     }

@@ -31,13 +31,16 @@ final class Permissions
         'batches.revoke_all' => ['导入', '撤销任何人的导入'],
 
         'admin.users' => ['系统', '用户与数据授权'],
-        'admin.roles' => ['系统', '角色与权限'],
         'admin.master' => ['系统', '店铺、平台标签、仓库维护'],
         'admin.fx' => ['系统', '维护汇率'],
         'admin.settings' => ['系统', '系统参数（提前期、安全天数等）'],
         'audit.view' => ['系统', '查看操作日志'],
     ];
 
+    /**
+     * 系统管理员通过 Gate::before 拥有全部权限点。
+     * 「角色与权限」不是权限点：只有系统管理员能查看和修改（用户 2026-12-03 确认），接口用 admin 中间件按角色判断。
+     */
     public const ROLE_ADMIN = '系统管理员';
 
     /** @var array<string, array<int, string>> 内置角色 => 初始权限；系统管理员拥有全部权限 */
