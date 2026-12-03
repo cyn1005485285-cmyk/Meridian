@@ -1,0 +1,226 @@
+<?php
+
+namespace App\Services\Import;
+
+use App\Jobs\ProcessImport;
+use App\Models\ImportBatch;
+use App\Models\User;
+use App\Services\Audit;
+use App\Services\DataScope;
+use App\Support\ExcelDate;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * 导入流程：上传 → 预览 → 确认入库 → （可撤销）。
+ * 小文件当场处理；超过 IMPORT_SYNC_MAX_BYTES 的文件交给后台队列（ProcessImport）。
+ */
+class ImportService
+{
+    /** 每种导入需要的权限 */
+    public const KIND_PERMISSION = [
+        ImportBatch::KIND_SHIPPING => 'import.shipping',
+        ImportBatch::KIND_INVENTORY => 'import.inventory',
+        ImportBatch::KIND_PRODUCTS => 'products.manage',
+    ];
+
+    public function canImport(User $user, string $kind): bool
+    {
+        $perm = self::KIND_PERMISSION[$kind] ?? null;
+
+        return $perm !== null && $user->can($perm);
+    }
+
+    public function canView(User $user, ImportBatch $batch): bool
+    {
+        return $batch->user_id === $user->id || $user->can('batches.view_all');
+    }
+
+    public function canRevoke(User $user, ImportBatch $batch): bool
+    {
+        return $user->can('batches.revoke_all')
+            || ($batch->user_id === $user->id && $this->canImport($user, $batch->kind));
+    }
+
+    /**
+     * 保存上传的文件，生成一条导入记录。
+     * 同一个文件已经完整入库过（没有失败行）时拒绝；上次有失败行则允许重传（补好商品或标签后再导一次）。
+     */
+    public function upload(User $user, string $kind, UploadedFile $file): ImportBatch
+    {
+        if (! $this->canImport($user, $kind)) {
+            throw new AuthorizationException('没有这类导入的权限');
+        }
+        $ext = strtolower($file->getClientOriginalExtension());
+        if ($ext !== 'xlsx') {
+            throw new ImportProblem($ext === 'xls' ? '这是旧版 .xls 文件，请在 Excel 或 WPS 里另存为 .xlsx 后再上传' : '只支持 .xlsx 文件');
+        }
+        $sha = hash_file('sha256', $file->getRealPath());
+        $previous = ImportBatch::query()->where('kind', $kind)->where('file_sha256', $sha)
+            ->where('status', 'committed')->latest('id')->first();
+        if ($previous) {
+            $c = $previous->summary['counts'] ?? [];
+            $hadFailures = ($c['fail'] ?? 0) + ($c['denied'] ?? 0) + ($c['conflict'] ?? 0) > 0;
+            if (! $hadFailures) {
+                throw new ImportProblem(sprintf('这个文件已于 %s 完整导入（导入记录 #%d），不需要重复上传',
+                    $previous->committed_at?->format('Y-m-d H:i'), $previous->id), 'duplicate_file', ['batch_id' => $previous->id]);
+            }
+        }
+        $path = $file->storeAs('imports/'.now()->format('Y/m'), Str::uuid().'.xlsx', 'local');
+        $options = [];
+        if ($kind === ImportBatch::KIND_INVENTORY) {
+            $guess = ExcelDate::guessFromFilename($file->getClientOriginalName());
+            $options['as_of_date'] = ($guess ?? now())->format('Y-m-d');
+        }
+
+        $batch = ImportBatch::query()->create([
+            'kind' => $kind,
+            'status' => 'uploaded',
+            'original_name' => mb_substr($file->getClientOriginalName(), 0, 250),
+            'stored_path' => $path,
+            'file_sha256' => $sha,
+            'file_size' => $file->getSize(),
+            'options' => $options,
+            'user_id' => $user->id,
+            'summary' => $previous ? ['reupload_of' => $previous->id] : null,
+        ]);
+        Audit::log('上传导入文件', $batch->kindName().' #'.$batch->id, $batch->original_name, $user->id);
+
+        return $batch;
+    }
+
+    /**
+     * 预览：解析文件、逐行比对，不写业务数据。
+     *
+     * @param  array<string, mixed>  $options  sheets（发货表业务页）、sheet、as_of_date（库存日期）
+     */
+    public function preview(ImportBatch $batch, array $options = []): ImportBatch
+    {
+        $this->assertStatus($batch, ['uploaded', 'previewed', 'failed']);
+        $merged = array_merge($batch->options ?? [], array_filter($options, fn ($v) => $v !== null));
+        $batch->forceFill(['options' => $merged, 'status' => 'previewing', 'progress' => 0, 'error' => null])->save();
+
+        return $this->dispatch($batch, 'preview');
+    }
+
+    public function commit(ImportBatch $batch): ImportBatch
+    {
+        $this->assertStatus($batch, ['previewed']);
+        $batch->forceFill(['status' => 'committing', 'progress' => 0, 'error' => null])->save();
+
+        return $this->dispatch($batch, 'commit');
+    }
+
+    /** 实际执行（同步调用或在队列里调用） */
+    public function execute(ImportBatch $batch, string $phase): void
+    {
+        $write = $phase === 'commit';
+        $user = $batch->user;
+        try {
+            $run = function () use ($batch, $user, $write) {
+                return match ($batch->kind) {
+                    ImportBatch::KIND_SHIPPING => app(ShippingImporter::class)->run($batch, DataScope::for($user), $write,
+                        function (int $rows) use ($batch) {
+                            $batch->forceFill(['progress' => min(99, (int) ($rows / 1000))])->saveQuietly();
+                        }),
+                    ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->run($batch, $write),
+                    ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->run($batch, $write),
+                    default => throw new ImportProblem('未知的导入类型：'.$batch->kind),
+                };
+            };
+            // 同一类导入的入库串行执行，避免两个人同时导入相同订单
+            $lock = $write ? Cache::lock('import-commit:'.$batch->kind, 1800) : null;
+            $lock?->block(120);
+            try {
+                $summary = $run();
+            } finally {
+                $lock?->release();
+            }
+            if ($batch->summary['reupload_of'] ?? null) {
+                $summary['reupload_of'] = $batch->summary['reupload_of'];
+            }
+            $batch->forceFill([
+                'summary' => $summary,
+                'status' => $write ? 'committed' : 'previewed',
+                'progress' => 100,
+                'committed_at' => $write ? now() : null,
+            ])->save();
+            if ($write) {
+                Audit::log('导入入库', $batch->kindName().' #'.$batch->id, $this->describe($batch), $batch->user_id);
+            }
+        } catch (ImportProblem $e) {
+            // 入库失败时回到「已预览」，保留预览结果并显示原因
+            $batch->forceFill(['status' => $write ? 'previewed' : 'failed', 'error' => $e->getMessage(), 'progress' => 0])->save();
+        } catch (Throwable $e) {
+            report($e);
+            $batch->forceFill(['status' => $write ? 'previewed' : 'failed',
+                'error' => '处理出错：'.Str::limit($e->getMessage(), 500), 'progress' => 0])->save();
+        }
+    }
+
+    public function revoke(ImportBatch $batch, User $user): array
+    {
+        if (! $this->canRevoke($user, $batch)) {
+            throw new AuthorizationException('只能撤销自己的导入，或需要「撤销任何人的导入」权限');
+        }
+        $this->assertStatus($batch, ['committed']);
+        $result = Cache::lock('import-commit:'.$batch->kind, 600)->block(60, fn () => match ($batch->kind) {
+            ImportBatch::KIND_SHIPPING => app(ShippingImporter::class)->revoke($batch),
+            ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->revoke($batch),
+            ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->revoke($batch),
+            default => throw new ImportProblem('未知的导入类型：'.$batch->kind),
+        });
+        $batch->forceFill(['status' => 'revoked', 'revoked_at' => now(), 'revoked_by' => $user->id])->save();
+        Audit::log('撤销导入', $batch->kindName().' #'.$batch->id, json_encode($result, JSON_UNESCAPED_UNICODE), $user->id);
+
+        return $result;
+    }
+
+    /** 放弃未入库的上传，删除文件 */
+    public function discard(ImportBatch $batch): void
+    {
+        $this->assertStatus($batch, ['uploaded', 'previewed', 'failed']);
+        Storage::disk('local')->delete($batch->stored_path);
+        $batch->rows()->delete();
+        $batch->forceFill(['status' => 'discarded'])->save();
+    }
+
+    public function queueAlive(): bool
+    {
+        $beat = Cache::get('queue:heartbeat');
+
+        return $beat !== null && now()->diffInSeconds($beat, true) < 120;
+    }
+
+    private function dispatch(ImportBatch $batch, string $phase): ImportBatch
+    {
+        $max = (int) config('meridian.import_sync_max_bytes', 3 * 1024 * 1024);
+        if ($batch->file_size <= $max || config('queue.default') === 'sync') {
+            $this->execute($batch, $phase);
+        } else {
+            ProcessImport::dispatch($batch->id, $phase);
+        }
+
+        return $batch->refresh();
+    }
+
+    /** @param array<int, string> $allowed */
+    private function assertStatus(ImportBatch $batch, array $allowed): void
+    {
+        if (! in_array($batch->status, $allowed, true)) {
+            throw new ImportProblem('当前状态（'.$batch->status.'）不能执行这个操作，请刷新页面', 'bad_status');
+        }
+    }
+
+    private function describe(ImportBatch $batch): string
+    {
+        $s = $batch->summary ?? [];
+        $c = $s['counts'] ?? [];
+
+        return $batch->original_name.'：'.collect($c)->map(fn ($v, $k) => "$k=$v")->implode('，');
+    }
+}
