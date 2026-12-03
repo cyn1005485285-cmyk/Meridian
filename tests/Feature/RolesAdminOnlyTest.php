@@ -26,8 +26,9 @@ class RolesAdminOnlyTest extends TestCase
         $this->putJson("/api/admin/roles/{$role->id}", ['permissions' => ['admin.users']])->assertForbidden();
         $this->deleteJson("/api/admin/roles/{$role->id}")->assertForbidden();
         $this->assertNull(Role::query()->where('name', '新角色')->first());
-        // 用户管理里分配角色用的名单照常能取
-        $this->getJson('/api/admin/roles/options')->assertOk();
+        // 用户管理里分配角色用的名单（users/options）照常能取；roles/options 已去掉
+        $this->getJson('/api/admin/users/options')->assertOk();
+        $this->getJson('/api/admin/roles/options')->assertMethodNotAllowed();
 
         $this->actingAs($this->makeUser(['系统管理员'], null, null, 'qa_admin'));
         $this->getJson('/api/admin/roles')->assertOk();
@@ -38,7 +39,9 @@ class RolesAdminOnlyTest extends TestCase
         $this->assertNotContains('admin.roles', Permissions::keys());
         $this->actingAs($this->makeUser());
         $ops = Role::findByName('销售运营');
-        $this->putJson("/api/admin/roles/{$ops->id}", ['permissions' => ['orders.view', 'admin.roles']])->assertStatus(422);
+        $errors = $this->putJson("/api/admin/roles/{$ops->id}", ['permissions' => ['orders.view', 'admin.roles']])
+            ->assertStatus(422)->json('errors');
+        $this->assertSame('「admin.roles」不是可以分配给角色的权限点（「角色与权限」只有系统管理员能用，不能分配）', $errors['permissions.1'][0]);
         $groups = collect($this->getJson('/api/admin/roles')->assertOk()->json());
         $this->assertStringNotContainsString('admin.roles', json_encode($groups->all()));
 

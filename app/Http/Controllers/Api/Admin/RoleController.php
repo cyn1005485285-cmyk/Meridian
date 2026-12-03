@@ -33,11 +33,6 @@ class RoleController extends Controller
         ]);
     }
 
-    public function options(): JsonResponse
-    {
-        return response()->json(Role::query()->orderBy('id')->pluck('name'));
-    }
-
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request, null);
@@ -96,7 +91,10 @@ class RoleController extends Controller
             'name' => [$role ? 'sometimes' : 'required', 'string', 'max:30', Rule::unique('roles', 'name')->ignore($role?->id)],
             'permissions' => 'sometimes|array',
             'permissions.*' => ['string', Rule::in(Permissions::keys())],
-        ], [], ['name' => '角色名称']);
+        ], [
+            // 「角色与权限」(admin.roles) 已不是权限点，提交它也走这条提示
+            'permissions.*.in' => '「:input」不是可以分配给角色的权限点（「角色与权限」只有系统管理员能用，不能分配）',
+        ], ['name' => '角色名称']);
     }
 
     private function flush(): void
