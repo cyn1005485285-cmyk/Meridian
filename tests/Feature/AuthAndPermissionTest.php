@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\Permissions;
 use Spatie\Permission\Models\Role;
 use Tests\Support\XlsxFixture;
 use Tests\TestCase;
@@ -15,7 +16,8 @@ class AuthAndPermissionTest extends TestCase
         $u->forceFill(['must_change_password' => true])->save();
 
         for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'wrong'])->assertStatus(422);
+            $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'wrong'])->assertStatus(422)
+                ->assertJsonPath('errors.username.0', '账号或密码不正确');
         }
         $this->postJson('/api/auth/login', ['username' => 'ro1', 'password' => 'Passw0rd!'])
             ->assertStatus(422)->assertJsonPath('errors.username.0', fn ($m) => str_contains($m, '锁定'));
@@ -71,7 +73,7 @@ class AuthAndPermissionTest extends TestCase
         $roles = $this->getJson('/api/admin/roles')->assertOk();
         $this->assertContains('财务', array_column($roles->json('roles'), 'name'));
         $finance = collect($roles->json('roles'))->firstWhere('name', '财务');
-        $this->assertEqualsCanonicalizing(['orders.view', 'orders.amount', 'orders.fill_amount', 'admin.fx', 'orders.export'], $finance['permissions']);
+        $this->assertEqualsCanonicalizing(Permissions::ROLES['财务'], $finance['permissions']);
         $this->putJson('/api/admin/roles/'.$finance['id'], ['permissions' => ['orders.view']])->assertOk();
         $this->deleteJson('/api/admin/roles/'.$finance['id'])->assertStatus(422);
 

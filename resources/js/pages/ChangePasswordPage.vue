@@ -1,74 +1,83 @@
 <template>
-    <div class="wrap">
-        <el-card class="card">
-            <template #header>
-                <div class="head">
-                    <span>修改密码</span>
-                    <el-button v-if="!forced" text @click="router.back()">返回</el-button>
+    <div class="login-shell">
+        <LoginBrand />
+        <div class="login-panel">
+            <form class="login-card" novalidate @submit.prevent="save">
+                <p class="eyebrow">{{ forced ? 'FIRST SIGN-IN' : 'CHANGE PASSWORD' }}</p>
+                <h1>{{ forced ? '先修改初始密码' : '修改密码' }}</h1>
+                <p class="sub">{{ auth.user?.name }}（{{ auth.user?.username }}）{{ forced ? ' · 修改前不能使用其他功能' : '' }}</p>
+                <Notice v-if="error" type="bad">{{ error }}</Notice>
+                <div class="field">
+                    <label for="cp-cur">当前密码<em>*</em></label>
+                    <input id="cp-cur" v-model="current" class="input" type="password" autocomplete="current-password" :placeholder="forced ? '管理员给你的初始密码' : ''">
                 </div>
-            </template>
-            <el-alert v-if="forced" type="warning" show-icon :closable="false" class="tip"
-                title="首次登录或密码已被管理员重置，请先设置自己的新密码" />
-            <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent="submit">
-                <el-form-item label="当前密码" prop="current_password">
-                    <el-input v-model="form.current_password" type="password" show-password autocomplete="current-password" />
-                </el-form-item>
-                <el-form-item label="新密码" prop="password">
-                    <el-input v-model="form.password" type="password" show-password autocomplete="new-password" />
-                </el-form-item>
-                <el-form-item label="确认新密码" prop="password_confirmation">
-                    <el-input v-model="form.password_confirmation" type="password" show-password autocomplete="new-password" />
-                </el-form-item>
-                <el-form-item>
-                    <el-button type="primary" :loading="loading" native-type="submit">保存新密码</el-button>
-                    <el-button v-if="forced" @click="logout">退出登录</el-button>
-                </el-form-item>
-            </el-form>
-            <p class="muted rule">新密码至少 8 位，需同时包含字母和数字，且不能与当前密码相同。</p>
-        </el-card>
+                <div class="field">
+                    <label for="cp-p1">新密码<em>*</em></label>
+                    <input id="cp-p1" v-model="next" class="input" type="password" autocomplete="new-password">
+                </div>
+                <div class="field">
+                    <label for="cp-p2">确认新密码<em>*</em></label>
+                    <input id="cp-p2" v-model="confirm" class="input" type="password" autocomplete="new-password">
+                </div>
+                <div class="pwd-rules">
+                    <span v-for="r in rules" :key="r.text" :class="{ ok: r.ok }"><i />{{ r.text }}</span>
+                </div>
+                <button class="btn primary" type="submit" :disabled="!ready || loading"><Icon name="check" />保存新密码</button>
+                <div class="login-foot">
+                    <span v-if="forced" class="link" @click="logout">退出登录</span>
+                    <router-link v-else class="link" :to="{ name: 'home' }">返回</router-link>
+                </div>
+            </form>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
+import LoginBrand from '@/components/LoginBrand.vue';
+import Notice from '@/components/ui/Notice.vue';
+import Icon from '@/components/ui/Icon.vue';
 import http, { errorText } from '@/api/http';
+import { toast } from '@/composables/toast';
 import { useAuth } from '@/stores/auth';
 import type { Profile } from '@/types';
 
+/**
+ * 首次改密码 / 修改密码（需求说明「已确认 v1」3.10）。规则和接口一致：
+ * 至少 8 位、包含字母、包含数字、和当前密码不同、两次一致；全部满足才能保存。
+ */
 const auth = useAuth();
 const router = useRouter();
 const forced = computed(() => !!auth.user?.must_change_password);
-const formRef = ref<FormInstance>();
-const form = reactive({ current_password: '', password: '', password_confirmation: '' });
+const current = ref('');
+const next = ref('');
+const confirm = ref('');
+const error = ref('');
 const loading = ref(false);
 
-const rules: FormRules = {
-    current_password: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
-    password: [
-        { required: true, message: '请输入新密码', trigger: 'blur' },
-        {
-            validator: (_r, v: string, cb) => (v.length >= 8 && /[A-Za-z]/.test(v) && /\d/.test(v) ? cb() : cb(new Error('至少 8 位，需同时包含字母和数字'))),
-            trigger: 'blur',
-        },
-    ],
-    password_confirmation: [
-        { required: true, message: '请再次输入新密码', trigger: 'blur' },
-        { validator: (_r, v: string, cb) => (v === form.password ? cb() : cb(new Error('两次输入的新密码不一致'))), trigger: 'blur' },
-    ],
-};
+const rules = computed(() => [
+    { text: '至少 8 位', ok: next.value.length >= 8 },
+    { text: '包含字母', ok: /[A-Za-z]/.test(next.value) },
+    { text: '包含数字', ok: /\d/.test(next.value) },
+    { text: '和当前密码不同', ok: !!next.value && next.value !== current.value },
+    { text: '两次输入一致', ok: !!next.value && next.value === confirm.value },
+]);
+const ready = computed(() => !!current.value && rules.value.every((r) => r.ok));
 
-async function submit() {
-    if (!(await formRef.value?.validate().catch(() => false))) return;
+async function save() {
+    if (!ready.value) return;
     loading.value = true;
+    error.value = '';
     try {
-        const { data } = await http.post<Profile>('/auth/password', form);
+        const { data } = await http.post<Profile>('/auth/password', {
+            current_password: current.value, password: next.value, password_confirmation: confirm.value,
+        });
         auth.setUser(data);
-        ElMessage.success('密码已修改');
-        router.replace({ name: 'home' });
+        toast('密码已修改');
+        await router.replace({ name: 'home' });
     } catch (e) {
-        ElMessage.error(errorText(e));
+        error.value = errorText(e);
     } finally {
         loading.value = false;
     }
@@ -76,14 +85,6 @@ async function submit() {
 
 async function logout() {
     await auth.logout();
-    router.replace({ name: 'login' });
+    await router.replace({ name: 'login' });
 }
 </script>
-
-<style scoped>
-.wrap { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
-.card { width: 100%; max-width: 460px; }
-.head { display: flex; justify-content: space-between; align-items: center; }
-.tip { margin-bottom: 16px; }
-.rule { font-size: 12px; margin: 0; }
-</style>

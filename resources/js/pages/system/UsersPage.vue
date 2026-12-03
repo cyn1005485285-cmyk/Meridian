@@ -1,314 +1,339 @@
 <template>
-    <div class="page">
-        <div class="page-head">
+    <PageHead eyebrow="USERS & DATA SCOPE" title="用户管理" :sub="[`${users.length} 个账号`, `启用 ${users.filter((u) => u.is_active).length} 个`, '订单按店铺授权，库存按仓库授权']">
+        <template #actions>
+            <button class="btn primary" type="button" @click="openEdit(null)"><Icon name="plus" />新建用户</button>
+        </template>
+    </PageHead>
+
+    <Notice v-if="!auth.isAdmin" type="warn">
+        你不是系统管理员：系统管理员账号只能由系统管理员编辑、停用、重置密码；你也不能分配「系统管理员」角色，不能修改自己的角色、数据授权和分公司；「角色与权限」只有系统管理员能进。
+    </Notice>
+
+    <div class="toolbar">
+        <label class="search-field" style="min-width: 200px"><Icon name="search" /><input v-model="filter.q" placeholder="账号或姓名"></label>
+        <select v-model="filter.branch" class="select">
+            <option value="">全部分公司</option>
+            <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
+        </select>
+        <select v-model="filter.role" class="select">
+            <option value="">全部角色</option>
+            <option v-for="r in options.roles" :key="r" :value="r">{{ r }}</option>
+        </select>
+        <select v-model="filter.status" class="select">
+            <option value="">全部状态</option>
+            <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+        </select>
+    </div>
+
+    <div class="card table-card">
+        <div class="table-head">
             <div>
-                <h2>用户管理</h2>
-                <div class="hint">给每个人分配角色（能用哪些功能）和数据范围（能看哪些店铺的订单、哪些仓库的库存）</div>
+                <h3 class="card-title">用户列表</h3>
+                <p class="card-sub">新建或重置密码后，初始密码只显示一次；连续输错 5 次密码锁定 15 分钟，重置密码同时解除锁定</p>
             </div>
-            <div class="toolbar">
-                <el-input v-model="keyword" placeholder="搜索账号或姓名" clearable prefix-icon="Search" style="width: 200px" />
-                <el-select v-model="filterBranch" placeholder="分公司" clearable style="width: 120px">
-                    <el-option v-for="b in options.branches" :key="b" :label="b" :value="b" />
-                </el-select>
-                <el-button type="primary" icon="Plus" @click="openCreate">新建用户</el-button>
+            <div class="page-actions" />
+        </div>
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr><th>用户</th><th>分公司</th><th>角色</th><th>可见店铺</th><th>可见仓库</th><th>状态</th><th>最近登录</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                    <tr v-if="loading" class="empty-row"><td colspan="8">正在加载…</td></tr>
+                    <tr v-else-if="!list.length" class="empty-row"><td colspan="8">没有符合条件的用户</td></tr>
+                    <tr v-for="u in list" v-else :key="u.id">
+                        <td>
+                            <div class="product-cell" style="min-width: 150px">
+                                <span class="avatar" style="width: 29px; height: 29px; display: grid; place-items: center; font-size: 10px">{{ u.name.slice(0, 1) }}</span>
+                                <div class="product-main">
+                                    <div class="product-name">{{ u.name }}<template v-if="u.id === auth.user?.id"> <span class="tag">我</span></template></div>
+                                    <div class="product-sku">{{ u.username }}</div>
+                                </div>
+                            </div>
+                        </td>
+                        <td><template v-if="u.branch">{{ u.branch }}</template><span v-else class="muted">—</span></td>
+                        <td>
+                            <template v-if="u.roles.length">
+                                <template v-for="(r, i) in u.roles" :key="r"><template v-if="i">{{ ' ' }}</template><Pill :type="r === ADMIN_ROLE ? 'info' : ''" no-dot>{{ r }}</Pill></template>
+                            </template>
+                            <span v-else class="muted">无角色</span>
+                        </td>
+                        <td><ScopeCell :all="u.all_stores" :list="u.stores" label="店铺" /></td>
+                        <td><ScopeCell :all="u.all_warehouses" :list="u.warehouses" label="仓库" /></td>
+                        <td><Pill :type="status(u).type">{{ status(u).text }}</Pill></td>
+                        <td class="nowrap muted">{{ u.last_login_at || '从未登录' }}</td>
+                        <td>
+                            <span v-if="canTouch(u)" class="row-actions">
+                                <span class="link" @click="openEdit(u.id)">编辑</span>
+                                <template v-if="u.id !== auth.user?.id">
+                                    <span class="link" @click="resetPassword(u.id)">重置密码</span>
+                                    <span class="link" :class="{ danger: u.is_active }" @click="toggleActive(u.id)">{{ u.is_active ? '停用' : '启用' }}</span>
+                                </template>
+                            </span>
+                            <span v-else class="muted tiny">仅系统管理员可操作</span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <OverlayPanel v-if="drawer" wide :eyebrow="editing ? 'EDIT USER' : 'NEW USER'" :title="editing ? '编辑用户' : '新建用户'"
+        :sub="editing ? `${editing.name}（${editing.username}）` : '保存后系统生成初始密码，只显示一次'" @close="drawer = false">
+        <div class="section-title" style="margin-top: 0">基本信息</div>
+        <div class="form-grid">
+            <div class="field">
+                <label for="uf-username">账号<em>*</em></label>
+                <input id="uf-username" v-model="form.username" class="input" :disabled="!!editing" placeholder="字母、数字和 _ . -">
+                <small>{{ editing ? '账号建好后不能修改' : '登录用，建好后不能修改' }}</small>
+            </div>
+            <div class="field">
+                <label for="uf-name">姓名<em>*</em></label>
+                <input id="uf-name" v-model="form.name" class="input">
+            </div>
+            <div class="field">
+                <label for="uf-branch">分公司</label>
+                <select id="uf-branch" v-model="form.branch" class="select" style="width: 100%" :disabled="isSelf">
+                    <option value="" />
+                    <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
+                </select>
+            </div>
+            <div v-if="editing" class="field">
+                <label>状态</label>
+                <div><Pill :type="status(editing).type">{{ status(editing).text }}</Pill></div>
+                <small>在列表里停用或启用</small>
             </div>
         </div>
 
-        <el-table v-loading="loading" :data="filtered" border stripe>
-            <el-table-column prop="username" label="账号" min-width="110" />
-            <el-table-column prop="name" label="姓名" min-width="90" />
-            <el-table-column prop="branch" label="分公司" width="90">
-                <template #default="{ row }">{{ row.branch || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="角色" min-width="150">
-                <template #default="{ row }">
-                    <el-tag v-for="r in row.roles" :key="r" size="small" class="tag" :type="r === '系统管理员' ? 'danger' : undefined">{{ r }}</el-tag>
-                    <span v-if="!row.roles.length" class="muted">未分配</span>
-                </template>
-            </el-table-column>
-            <el-table-column label="可见店铺" min-width="150">
-                <template #default="{ row }">
-                    <span v-if="row.all_stores">全部店铺</span>
-                    <el-tooltip v-else-if="row.stores.length" :content="row.stores.join('、')" placement="top">
-                        <span>{{ row.stores.slice(0, 3).join('、') }}{{ row.stores.length > 3 ? ` 等 ${row.stores.length} 个` : '' }}</span>
-                    </el-tooltip>
-                    <span v-else class="muted">无</span>
-                </template>
-            </el-table-column>
-            <el-table-column label="可见仓库" min-width="150">
-                <template #default="{ row }">
-                    <span v-if="row.all_warehouses">全部仓库</span>
-                    <el-tooltip v-else-if="row.warehouses.length" :content="row.warehouses.join('、')" placement="top">
-                        <span>{{ row.warehouses.slice(0, 3).join('、') }}{{ row.warehouses.length > 3 ? ` 等 ${row.warehouses.length} 个` : '' }}</span>
-                    </el-tooltip>
-                    <span v-else class="muted">无</span>
-                </template>
-            </el-table-column>
-            <el-table-column label="状态" width="130">
-                <template #default="{ row }">
-                    <el-tag v-if="!row.is_active" type="info" size="small">已停用</el-tag>
-                    <el-tag v-else-if="row.locked_until" type="warning" size="small">锁定至 {{ row.locked_until.slice(11) }}</el-tag>
-                    <el-tag v-else-if="row.must_change_password" type="warning" size="small">待改初始密码</el-tag>
-                    <el-tag v-else type="success" size="small">正常</el-tag>
-                </template>
-            </el-table-column>
-            <el-table-column prop="last_login_at" label="最后登录" width="140">
-                <template #default="{ row }">{{ row.last_login_at || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="220" fixed="right">
-                <template #default="{ row }">
-                    <template v-if="manageable(row.id)">
-                        <el-button link type="primary" @click="openEdit(row.id)">编辑</el-button>
-                        <el-button link type="primary" @click="resetPassword(row.id)">重置密码</el-button>
-                        <el-button v-if="row.id !== auth.user?.id" link :type="row.is_active ? 'danger' : 'success'" @click="toggleActive(row.id)">
-                            {{ row.is_active ? '停用' : '启用' }}
-                        </el-button>
-                    </template>
-                    <span v-else class="muted">仅系统管理员可操作</span>
-                </template>
-            </el-table-column>
-        </el-table>
+        <div class="section-title">角色 <small>可以选多个，权限取并集</small></div>
+        <Notice v-if="isSelf" type="warn">不能修改自己的角色、数据授权和分公司，只能改姓名；请让其他管理员操作。</Notice>
+        <div class="check-grid">
+            <label v-for="r in options.roles" :key="r" class="check-chip" :class="{ off: roleLocked(r) }" :title="roleLockReason(r)">
+                <input v-model="form.roles" type="checkbox" :value="r" :disabled="roleLocked(r)">{{ r }}
+            </label>
+        </div>
 
-        <el-dialog v-model="dialog" :title="editing ? `编辑用户：${editing.username}` : '新建用户'" width="640px" :close-on-click-modal="false">
-            <el-alert v-if="isSelf" type="info" :closable="false" show-icon class="self-note"
-                title="这是你自己的账号：只能改姓名；分公司、角色、可见店铺、可见仓库要请其他有权限的人修改。" />
-            <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
-                <el-form-item label="账号" prop="username">
-                    <el-input v-model="form.username" :disabled="!!editing" placeholder="登录用，字母、数字和 _ . -" />
-                </el-form-item>
-                <el-form-item label="姓名" prop="name">
-                    <el-input v-model="form.name" />
-                </el-form-item>
-                <el-form-item label="分公司">
-                    <el-select v-model="form.branch" :disabled="isSelf" filterable allow-create clearable placeholder="选择或输入，如 武汉、深圳" style="width: 100%">
-                        <el-option v-for="b in branchOptions" :key="b" :label="b" :value="b" />
-                    </el-select>
-                </el-form-item>
-                <el-form-item label="角色" prop="roles">
-                    <el-select v-model="form.roles" multiple :disabled="isSelf" placeholder="可以选多个，权限取并集" style="width: 100%">
-                        <el-option v-for="r in options.roles" :key="r" :label="r" :value="r" />
-                    </el-select>
-                </el-form-item>
-                <el-form-item label="可见店铺">
-                    <div class="scope">
-                        <el-radio-group v-model="form.all_stores" :disabled="isSelf">
-                            <el-radio :value="true">全部店铺（含以后新增的）</el-radio>
-                            <el-radio :value="false">指定店铺</el-radio>
-                        </el-radio-group>
-                        <el-select v-if="!form.all_stores" v-model="form.store_ids" :disabled="isSelf" multiple filterable collapse-tags
-                            collapse-tags-tooltip :max-collapse-tags="6" placeholder="选择店铺" style="width: 100%">
-                            <el-option-group v-for="g in storeGroups" :key="g.label" :label="g.label">
-                                <el-option v-for="s in g.items" :key="s.id" :label="s.code" :value="s.id">
-                                    <span>{{ s.code }}</span><span class="muted opt-sub">{{ s.name }}</span>
-                                </el-option>
-                            </el-option-group>
-                        </el-select>
-                    </div>
-                </el-form-item>
-                <el-form-item label="可见仓库">
-                    <div class="scope">
-                        <el-radio-group v-model="form.all_warehouses" :disabled="isSelf">
-                            <el-radio :value="true">全部仓库（含以后新增的）</el-radio>
-                            <el-radio :value="false">指定仓库</el-radio>
-                        </el-radio-group>
-                        <el-select v-if="!form.all_warehouses" v-model="form.warehouse_ids" :disabled="isSelf" multiple filterable collapse-tags
-                            collapse-tags-tooltip :max-collapse-tags="6" placeholder="选择仓库" style="width: 100%">
-                            <el-option-group label="海外仓">
-                                <el-option v-for="w in options.warehouses.filter((x) => x.kind === 'overseas')" :key="w.id" :label="w.name" :value="w.id" />
-                            </el-option-group>
-                            <el-option-group label="平台仓">
-                                <el-option v-for="w in options.warehouses.filter((x) => x.kind === 'platform')" :key="w.id" :label="w.name" :value="w.id" />
-                            </el-option-group>
-                        </el-select>
-                    </div>
-                </el-form-item>
-                <el-form-item label="启用">
-                    <el-switch v-model="form.is_active" :disabled="isSelf" />
-                </el-form-item>
-            </el-form>
-            <template #footer>
-                <el-button @click="dialog = false">取消</el-button>
-                <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-            </template>
-        </el-dialog>
+        <div class="section-title">数据授权 <small>订单类数据按可见店铺过滤，库存类数据按可见仓库过滤</small></div>
+        <div class="scope-box">
+            <div class="scope-head">
+                <span>可见店铺</span>
+                <div class="segmented">
+                    <button type="button" :class="{ on: form.all_stores }" :disabled="isSelf" @click="form.all_stores = true">全部店铺</button>
+                    <button type="button" :class="{ on: !form.all_stores }" :disabled="isSelf" @click="form.all_stores = false">指定店铺</button>
+                </div>
+            </div>
+            <div v-if="form.all_stores" class="note-box">可以看到全部店铺，以后新增的店铺也自动可见。</div>
+            <div v-else class="check-grid">
+                <label v-for="s in storeChoices" :key="s.id" class="check-chip" :class="{ off: isSelf }">
+                    <input v-model="form.store_ids" type="checkbox" :value="s.id" :disabled="isSelf">{{ s.code }}
+                </label>
+            </div>
+        </div>
+        <div class="scope-box">
+            <div class="scope-head">
+                <span>可见仓库</span>
+                <div class="segmented">
+                    <button type="button" :class="{ on: form.all_warehouses }" :disabled="isSelf" @click="form.all_warehouses = true">全部仓库</button>
+                    <button type="button" :class="{ on: !form.all_warehouses }" :disabled="isSelf" @click="form.all_warehouses = false">指定仓库</button>
+                </div>
+            </div>
+            <div v-if="form.all_warehouses" class="note-box">可以看到全部仓库，以后新增的仓库也自动可见。</div>
+            <div v-else class="check-grid">
+                <label v-for="w in warehouseChoices" :key="w.id" class="check-chip" :class="{ off: isSelf }">
+                    <input v-model="form.warehouse_ids" type="checkbox" :value="w.id" :disabled="isSelf">{{ w.name }}
+                </label>
+            </div>
+        </div>
+        <div style="margin-top: 12px"><Notice v-if="formError" type="bad">{{ formError }}</Notice></div>
 
-        <PasswordOnceDialog :password="oncePassword" :who="onceWho" @close="oncePassword = ''" />
-    </div>
+        <template #foot>
+            <button class="btn" type="button" @click="drawer = false">取消</button>
+            <button class="btn primary" type="button" :disabled="saving" @click="save"><Icon name="check" />{{ editing ? '保存' : '保存并生成初始密码' }}</button>
+        </template>
+    </OverlayPanel>
+
+    <OncePasswordModal v-if="once" :password="once.password" :who="once.who" :title="once.title" @close="once = null" />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
+import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue';
+import PageHead from '@/components/ui/PageHead.vue';
+import Notice from '@/components/ui/Notice.vue';
+import Pill from '@/components/ui/Pill.vue';
+import Icon from '@/components/ui/Icon.vue';
+import OverlayPanel from '@/components/ui/OverlayPanel.vue';
+import OncePasswordModal from '@/components/OncePasswordModal.vue';
 import http, { errorText } from '@/api/http';
-import { useAuth } from '@/stores/auth';
-import PasswordOnceDialog from '@/components/PasswordOnceDialog.vue';
+import { confirmDialog } from '@/composables/confirm';
+import { toast } from '@/composables/toast';
+import { ADMIN_ROLE, useAuth } from '@/stores/auth';
 import type { StoreOption, UserRow, WarehouseOption } from '@/types';
 
-const ADMIN_ROLE = '系统管理员';
+/** 用户管理（需求说明「已确认 v1」3.12，原型「用户管理」） */
 const auth = useAuth();
-const users = ref<UserRow[]>([]);
-const loading = ref(false);
-const keyword = ref('');
-const filterBranch = ref('');
-const options = reactive({ roles: [] as string[], stores: [] as StoreOption[], warehouses: [] as WarehouseOption[], branches: [] as string[] });
+const STATUSES = ['启用', '停用', '已锁定', '待改初始密码'];
 
-const filtered = computed(() => {
-    const k = keyword.value.trim().toLowerCase();
-    return users.value.filter((u) => (!k || u.username.toLowerCase().includes(k) || u.name.toLowerCase().includes(k))
-        && (!filterBranch.value || u.branch === filterBranch.value));
+/** 可见店铺、可见仓库：「全部」或前两个 +「等 N 个」 */
+const ScopeCell = defineComponent({
+    props: { all: { type: Boolean, required: true }, list: { type: Array as () => string[], required: true }, label: { type: String, required: true } },
+    setup(p) {
+        return () => {
+            if (p.all) return h(Pill, { type: 'good', noDot: true }, () => `全部${p.label}`);
+            if (!p.list.length) return h('span', { class: 'muted' }, '无');
+            return [p.list.slice(0, 2).join('、'), p.list.length > 2 ? [' ', h('span', { class: 'muted' }, `等 ${p.list.length} 个`)] : null];
+        };
+    },
 });
-const branchOptions = computed(() => Array.from(new Set(['武汉', '深圳', ...options.branches])));
-const storeGroups = computed(() => {
-    const map = new Map<string, StoreOption[]>();
-    for (const s of options.stores) {
-        const key = s.platform || '其他';
-        map.set(key, [...(map.get(key) ?? []), s]);
-    }
-    return Array.from(map, ([label, items]) => ({ label, items }));
+
+const users = ref<UserRow[]>([]);
+const options = reactive({ roles: [] as string[], stores: [] as StoreOption[], warehouses: [] as WarehouseOption[], branches: [] as string[] });
+const loading = ref(true);
+const filter = reactive({ q: '', branch: '', role: '', status: '' });
+
+const branches = computed(() => Array.from(new Set(['武汉', '深圳', ...options.branches])));
+
+function status(u: UserRow): { text: string; type: string } {
+    if (!u.is_active) return { text: '停用', type: 'mute' };
+    if (u.locked_until) return { text: `已锁定至 ${u.locked_until.slice(11)}`, type: 'bad' };
+    if (u.must_change_password) return { text: '待改初始密码', type: 'warn' };
+    return { text: '启用', type: 'good' };
+}
+
+const list = computed(() => {
+    const kw = filter.q.trim().toLowerCase();
+    return users.value.filter((u) => (!kw || u.username.toLowerCase().includes(kw) || u.name.toLowerCase().includes(kw))
+        && (!filter.branch || u.branch === filter.branch)
+        && (!filter.role || u.roles.includes(filter.role))
+        && (!filter.status
+            || (filter.status === '启用' && u.is_active && !u.locked_until)
+            || (filter.status === '停用' && !u.is_active)
+            || (filter.status === '已锁定' && !!u.locked_until)
+            || (filter.status === '待改初始密码' && u.must_change_password)));
 });
+
+const isAdminUser = (u: UserRow) => u.roles.includes(ADMIN_ROLE);
+/** 系统管理员的账号只有系统管理员能编辑、停用、重置密码（接口也会拦） */
+const canTouch = (u: UserRow) => !isAdminUser(u) || auth.isAdmin;
+const byId = (id: number) => users.value.find((u) => u.id === id);
 
 async function load() {
-    loading.value = true;
     try {
         const [u, o] = await Promise.all([http.get<UserRow[]>('/admin/users'), http.get('/admin/users/options')]);
         users.value = u.data;
         Object.assign(options, o.data);
     } catch (e) {
-        ElMessage.error(errorText(e));
+        toast(errorText(e), 'error');
     } finally {
         loading.value = false;
     }
 }
 onMounted(load);
 
-// ---------- 新建 / 编辑 ----------
-const dialog = ref(false);
+// ---------- 新建 / 编辑（右侧抽屉） ----------
+const drawer = ref(false);
 const editing = ref<UserRow | null>(null);
 const saving = ref(false);
-const formRef = ref<FormInstance>();
-const blank = () => ({ username: '', name: '', branch: '' as string | null, roles: [] as string[], all_stores: false, store_ids: [] as number[],
-    all_warehouses: false, warehouse_ids: [] as number[], is_active: true });
+const formError = ref('');
+const blank = () => ({
+    username: '', name: '', branch: '', roles: [] as string[],
+    all_stores: false, store_ids: [] as number[], all_warehouses: false, warehouse_ids: [] as number[],
+});
 const form = reactive(blank());
-const rules: FormRules = {
-    username: [{ required: true, message: '请输入账号', trigger: 'blur' },
-        { pattern: /^[A-Za-z0-9_.-]+$/, message: '只能用字母、数字和 _ . -', trigger: 'blur' }],
-    name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
-};
 
-function openCreate() {
-    editing.value = null;
-    Object.assign(form, blank());
-    dialog.value = true;
-    formRef.value?.clearValidate();
-}
-
-function byId(id: number): UserRow | undefined {
-    return users.value.find((u) => u.id === id);
-}
-
-/** 系统管理员的账号只有系统管理员能编辑、停用、重置密码（接口也会拦） */
-function manageable(id: number): boolean {
-    const row = byId(id);
-    return !!row && (auth.isAdmin || !row.roles.includes(ADMIN_ROLE));
-}
-
-/** 正在编辑自己：只能改姓名，分公司、角色和数据授权不能改 */
+/** 编辑自己：只能改姓名，分公司、角色、数据授权都不能改 */
 const isSelf = computed(() => !!editing.value && editing.value.id === auth.user?.id);
+const roleLocked = (r: string) => isSelf.value || (r === ADMIN_ROLE && !auth.isAdmin);
+const roleLockReason = (r: string) => (isSelf.value ? '不能修改自己的角色' : r === ADMIN_ROLE && !auth.isAdmin ? '只有系统管理员能分配系统管理员角色' : '');
 
-function openEdit(id: number) {
-    const row = byId(id);
-    if (!row) return;
-    editing.value = row;
-    Object.assign(form, {
-        username: row.username, name: row.name, branch: row.branch, roles: [...row.roles], all_stores: row.all_stores,
-        store_ids: [...row.store_ids], all_warehouses: row.all_warehouses, warehouse_ids: [...row.warehouse_ids], is_active: row.is_active,
-    });
-    dialog.value = true;
-    formRef.value?.clearValidate();
+// 停用的店铺、仓库不再列出，已经授权的照常显示
+const storeChoices = computed(() => options.stores.filter((s) => s.is_active || form.store_ids.includes(s.id)));
+const warehouseChoices = computed(() => options.warehouses.filter((w) => w.is_active || form.warehouse_ids.includes(w.id)));
+
+function openEdit(id: number | null) {
+    const u = id ? byId(id) : null;
+    editing.value = u ?? null;
+    Object.assign(form, u ? {
+        username: u.username, name: u.name, branch: u.branch ?? '', roles: [...u.roles],
+        all_stores: u.all_stores, store_ids: [...u.store_ids], all_warehouses: u.all_warehouses, warehouse_ids: [...u.warehouse_ids],
+    } : blank());
+    formError.value = '';
+    drawer.value = true;
 }
 
 async function save() {
-    if (!(await formRef.value?.validate().catch(() => false))) return;
-    const warnings: string[] = [];
-    // 编辑自己时只提交姓名，也就不提示
-    if (!isSelf.value) {
-        if (!form.roles.length) warnings.push('没有分配任何角色，登录后只能看到首页');
-        if (!form.all_stores && !form.store_ids.length) warnings.push('没有指定任何店铺，看不到任何订单和销量');
-        if (!form.all_warehouses && !form.warehouse_ids.length) warnings.push('没有指定任何仓库，看不到任何库存');
+    formError.value = '';
+    const username = form.username.trim();
+    if (!editing.value) {
+        if (!username) return void (formError.value = '账号必填');
+        if (!/^[A-Za-z0-9_.-]+$/.test(username)) return void (formError.value = '账号只能用字母、数字和 _ . -');
     }
-    if (warnings.length) {
-        try {
-            await ElMessageBox.confirm(`${warnings.join('；')}。确定保存吗？`, '提示', { type: 'warning' });
-        } catch {
-            return;
-        }
-    }
-    saving.value = true;
+    if (!form.name.trim()) return void (formError.value = '姓名必填');
+
     const payload = isSelf.value
-        ? { name: form.name }
+        ? { name: form.name.trim() }
         : {
-            name: form.name, branch: form.branch || null, roles: form.roles, is_active: form.is_active,
+            name: form.name.trim(), branch: form.branch || null, roles: form.roles,
             all_stores: form.all_stores, store_ids: form.all_stores ? [] : form.store_ids,
             all_warehouses: form.all_warehouses, warehouse_ids: form.all_warehouses ? [] : form.warehouse_ids,
         };
+    saving.value = true;
     try {
         if (editing.value) {
             await http.put(`/admin/users/${editing.value.id}`, payload);
-            ElMessage.success('已保存');
+            drawer.value = false;
+            toast('已保存，操作日志已记录');
         } else {
-            const { data } = await http.post('/admin/users', { ...payload, username: form.username.trim() });
-            onceWho.value = `${data.name}（${data.username}）`;
-            oncePassword.value = data.initial_password;
+            const { data } = await http.post('/admin/users', { ...payload, username });
+            drawer.value = false;
+            once.value = { title: '初始密码', who: `${data.name}（${data.username}）`, password: data.initial_password };
         }
-        dialog.value = false;
         await load();
     } catch (e) {
-        ElMessage.error(errorText(e));
+        formError.value = errorText(e);
     } finally {
         saving.value = false;
     }
 }
 
-// ---------- 重置密码 / 启停 ----------
-const oncePassword = ref('');
-const onceWho = ref('');
+// ---------- 重置密码 / 停用 / 启用 ----------
+const once = ref<{ title: string; who: string; password: string } | null>(null);
 
 async function resetPassword(id: number) {
-    const row = byId(id);
-    if (!row) return;
+    const u = byId(id);
+    if (!u) return;
+    const ok = await confirmDialog({
+        eyebrow: 'RESET PASSWORD', title: '重置密码', sub: `${u.name}（${u.username}）`, okText: '确认重置',
+        message: '重置后旧密码立即失效，同时解除锁定；系统生成新的初始密码，只显示一次，本人登录后必须修改。',
+    });
+    if (!ok) return;
     try {
-        await ElMessageBox.confirm(`给 ${row.name}（${row.username}）生成新的初始密码？对方下次登录必须修改密码，账号锁定也会解除。`, '重置密码', { type: 'warning' });
-    } catch {
-        return;
-    }
-    try {
-        const { data } = await http.post(`/admin/users/${row.id}/reset-password`);
-        onceWho.value = `${row.name}（${row.username}）`;
-        oncePassword.value = data.initial_password;
+        const { data } = await http.post(`/admin/users/${u.id}/reset-password`);
+        once.value = { title: '新的初始密码', who: `${u.name}（${u.username}）`, password: data.initial_password };
         await load();
     } catch (e) {
-        ElMessage.error(errorText(e));
+        toast(errorText(e), 'error');
     }
 }
 
 async function toggleActive(id: number) {
-    const row = byId(id);
-    if (!row) return;
-    const action = row.is_active ? '停用' : '启用';
+    const u = byId(id);
+    if (!u) return;
+    if (u.is_active && isAdminUser(u) && !users.value.some((x) => x.id !== u.id && x.is_active && isAdminUser(x))) {
+        toast('至少要保留一个启用的系统管理员', 'error');
+        return;
+    }
+    const ok = await confirmDialog({
+        eyebrow: u.is_active ? 'DISABLE' : 'ENABLE', title: u.is_active ? '停用账号' : '启用账号', sub: `${u.name}（${u.username}）`,
+        noticeType: u.is_active ? 'warn' : '', danger: u.is_active, okText: u.is_active ? '确认停用' : '确认启用',
+        message: u.is_active ? '停用后这个账号不能登录；历史数据和操作记录保留，可以随时重新启用。' : '启用后这个账号可以登录，角色和数据授权保持不变。',
+    });
+    if (!ok) return;
     try {
-        await ElMessageBox.confirm(`${action} ${row.name}（${row.username}）？${row.is_active ? '停用后对方立即无法登录。' : ''}`, action, { type: 'warning' });
-        await http.put(`/admin/users/${row.id}`, { is_active: !row.is_active });
-        ElMessage.success(`已${action}`);
+        await http.put(`/admin/users/${u.id}`, { is_active: !u.is_active });
+        toast(u.is_active ? '已停用' : '已启用');
         await load();
     } catch (e) {
-        if (e !== 'cancel') ElMessage.error(errorText(e));
+        toast(errorText(e), 'error');
     }
 }
 </script>
-
-<style scoped>
-.tag { margin-right: 4px; }
-.self-note { margin-bottom: 16px; }
-.scope { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.opt-sub { margin-left: 8px; font-size: 12px; }
-</style>

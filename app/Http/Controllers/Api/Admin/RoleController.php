@@ -74,8 +74,9 @@ class RoleController extends Controller
         if (array_key_exists($role->name, Permissions::ROLES)) {
             throw ValidationException::withMessages(['name' => '内置角色不能删除，可以修改它的权限']);
         }
-        if ($role->users()->exists()) {
-            throw ValidationException::withMessages(['name' => '还有用户使用这个角色，请先调整这些用户']);
+        $inUse = $role->users()->count();
+        if ($inUse > 0) {
+            throw ValidationException::withMessages(['name' => "还有 {$inUse} 个用户使用这个角色，请先调整这些用户"]);
         }
         Audit::log('删除角色', $role->name);
         $role->delete();

@@ -35,7 +35,7 @@ class AuthController extends Controller
                 }
                 $user->save();
             }
-            throw ValidationException::withMessages(['username' => '账号或密码错误']);
+            throw ValidationException::withMessages(['username' => '账号或密码不正确']);
         }
         if (! $user->is_active) {
             throw ValidationException::withMessages(['username' => '账号已停用，请联系管理员']);

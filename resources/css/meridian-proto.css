@@ -1,0 +1,213 @@
+/* Meridian 原型扩展部件
+   基础样式全部来自 base.css（规划包原样）。这里只补规划包没有、本系统需要的部件，
+   颜色、圆角、字号一律使用 base.css 里的变量和尺寸，不另起风格。 */
+
+/* ---------- 顶栏：演示角色、当前用户 ---------- */
+.role-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--muted); }
+.role-switch .select { height: 33px; }
+.user-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 35px; padding: 0 10px 0 3px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, .7); cursor: pointer; }
+.user-chip:hover { background: #fff; border-color: var(--line-strong); }
+.user-chip .avatar { width: 27px; height: 27px; display: grid; place-items: center; border: 0; }
+.user-chip .who { display: flex; flex-direction: column; line-height: 1.2; }
+.user-chip .who b { font-size: 11px; color: var(--ink-2); font-weight: 600; }
+.user-chip .who small { font-size: 9px; color: var(--muted-2); }
+.menu-pop { position: absolute; right: 0; top: 41px; z-index: 50; min-width: 168px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow-pop); }
+.menu-pop button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; font-size: 11px; color: var(--ink-2); text-align: left; }
+.menu-pop button:hover { background: #f4faf7; }
+.menu-pop svg { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.8; }
+.menu-pop .sep { height: 1px; background: #eef3f0; margin: 4px 2px; }
+
+/* ---------- 提示条（与 note-box / form-note 同一语言） ---------- */
+.notice { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; margin-bottom: 12px; border: 1px solid #ebf1ed; border-radius: 9px; background: #f7faf8; color: var(--muted); font-size: 10.5px; line-height: 1.6; }
+.notice svg { width: 14px; height: 14px; flex: 0 0 auto; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.notice b, .notice strong { color: inherit; font-weight: 650; }
+.notice a { color: var(--accent); font-weight: 600; cursor: pointer; }
+.notice.good { background: var(--accent-soft); border-color: var(--accent-soft-2); color: var(--accent-ink); }
+.notice.warn { background: var(--amber-soft); border-color: #f3e2c2; color: #8f5a0e; }
+.notice.bad { background: var(--red-soft); border-color: #f2d3d3; color: #a84343; }
+.notice.blue { background: var(--blue-soft); border-color: #d9e5f8; color: #2d5fae; }
+
+/* ---------- 步骤条（与 pipeline / pipe-step 同一语言） ---------- */
+.steps { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 2px 0 16px; }
+.step { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border-radius: 8px; background: #f5f9f7; border: 1px solid #e9f0ec; font-size: 10.5px; color: var(--muted-2); }
+.step b { width: 17px; height: 17px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 9px; background: #e7efeb; color: var(--muted); }
+.step.done { color: var(--accent-ink); }
+.step.done b { background: var(--accent-soft-2); color: var(--accent-ink); }
+.step.on { background: var(--accent-soft); border-color: #bfe8d8; color: var(--accent-ink); font-weight: 650; }
+.step.on b { background: var(--accent); color: #fff; }
+
+/* ---------- 统计卡片：mini-kpi 可点击筛选、带状态色 ---------- */
+.mini-kpis.auto { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
+.mini-kpi.click { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.mini-kpi.click:hover { border-color: var(--line-strong); }
+.mini-kpi.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(13, 159, 120, .07); }
+.mini-kpi.good strong { color: #087c5c; }
+.mini-kpi.warn strong { color: #a56812; }
+.mini-kpi.bad strong { color: #bd4646; }
+.mini-kpi.info strong { color: #2d63bb; }
+.mini-kpi.mute strong { color: var(--muted); }
+
+/* ---------- 页签（与 segmented 同色，下划线式，用于卡片内切换视图） ---------- */
+.tabs-line { display: flex; gap: 2px; padding: 0 19px; border-bottom: 1px solid #edf2ef; }
+.tabs-line button { height: 38px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 11.5px; }
+.tabs-line button:hover { color: var(--ink-2); }
+.tabs-line button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 650; }
+
+/* ---------- 筛选：带标签的控件、可搜索多选 ---------- */
+.fl { display: inline-flex; align-items: center; gap: 7px; font-size: 10.8px; color: var(--muted); }
+.input.date { height: 34px; width: 138px; padding: 0 9px; border-radius: 9px; }
+.check-chip { cursor: pointer; }
+.check-chip.off { opacity: .5; cursor: not-allowed; }
+.ms { position: relative; display: inline-block; }
+.ms > .select { min-width: 170px; text-align: left; cursor: pointer; }
+.ms-pop { position: absolute; top: 39px; left: 0; z-index: 45; width: 272px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); }
+.ms-pop .search-field { min-width: 0; height: 31px; }
+.ms-pop .opts { max-height: 260px; overflow: auto; margin-top: 6px; display: flex; flex-direction: column; gap: 1px; }
+.ms-pop label { display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 7px; font-size: 10.8px; color: var(--ink-2); cursor: pointer; }
+.ms-pop label:hover { background: #f4faf7; }
+.ms-pop input { accent-color: var(--accent); }
+.ms-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 7px; border-top: 1px solid #eef3f0; font-size: 10px; }
+.ms-foot a { color: var(--accent); font-weight: 600; cursor: pointer; }
+
+/* ---------- 表格补充：合计行、分组行、可展开、缺项 ---------- */
+table.data th.grp { text-align: center; border-left: 1px solid #edf2ef; }
+table.data tr.sum td { background: #f8fbf9; font-weight: 650; color: var(--ink-2); }
+table.data tr.grp td { background: #f6fbf9; font-weight: 600; }
+table.data tr.child td:first-child { padding-left: 32px; }
+table.data td.wrap { white-space: normal; min-width: 220px; }
+table.data tr.empty-row td { text-align: center; color: var(--muted-2); padding: 30px 0; }
+.caret { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-right: 4px; border-radius: 4px; cursor: pointer; color: var(--muted); vertical-align: -3px; }
+.caret:hover { background: #edf2ef; }
+.caret svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; }
+.caret.blank { cursor: default; }
+.caret.blank:hover { background: none; }
+.hl { color: var(--red); font-weight: 650; }
+.up { color: var(--accent-ink); font-weight: 650; }
+.missing { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; border: 1px dashed #cfdad5; color: var(--muted-2); font-size: 9px; cursor: help; white-space: nowrap; }
+.link { color: var(--accent); font-weight: 600; cursor: pointer; }
+.link:hover { color: var(--accent-ink); }
+.row-actions { display: inline-flex; gap: 10px; white-space: nowrap; }
+.row-actions .link.danger { color: var(--red); }
+
+/* ---------- 详情键值表（与 detail-kpis 同一语言） ---------- */
+.kv { display: grid; grid-template-columns: 96px 1fr 96px 1fr; border: 1px solid #eef3f0; border-radius: 10px; overflow: hidden; font-size: 10.5px; }
+.kv > div { padding: 7px 10px; border-bottom: 1px solid #f0f4f2; min-height: 31px; }
+.kv > div:nth-child(4n+1), .kv > div:nth-child(4n+3) { background: #f8fbf9; color: var(--muted); }
+.section-title { display: flex; align-items: center; gap: 7px; margin: 18px 0 9px; font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
+.section-title small { font-weight: 400; color: var(--muted-2); font-size: 9.5px; }
+
+/* ---------- 用户、角色与权限 ---------- */
+.role-list { display: flex; flex-direction: column; gap: 3px; padding: 10px; }
+.role-item { display: flex; align-items: center; gap: 9px; padding: 10px 11px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.role-item:hover { background: #f6faf8; }
+.role-item.on { background: var(--accent-soft); border-color: var(--accent-soft-2); }
+.role-item .ico { width: 29px; height: 29px; border-radius: 8px; display: grid; place-items: center; background: #eef4f1; color: var(--accent-ink); flex: 0 0 auto; }
+.role-item.on .ico { background: var(--accent); color: #fff; }
+.role-item .ico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.role-item .main-t { flex: 1; min-width: 0; }
+.role-item b { display: block; font-size: 11.5px; color: var(--ink-2); }
+.role-item small { font-size: 9.2px; color: var(--muted-2); }
+.perm-group { border: 1px solid #eef3f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: #fff; }
+.perm-group h4 { margin: 0 0 9px; display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 650; color: var(--ink-2); }
+.perm-group h4 small { font-weight: 400; color: var(--muted-2); font-size: 9.5px; }
+.perm-new { font-size: 8px; font-weight: 800; letter-spacing: .06em; color: var(--accent-ink); background: var(--accent-soft); border-radius: 4px; padding: 1px 4px; margin-left: 2px; }
+.matrix td.c, .matrix th.c { text-align: center; }
+.matrix .yes { color: var(--accent); font-weight: 700; }
+.matrix .no { color: #cdd8d4; }
+.scope-box { border: 1px solid #eef3f0; border-radius: 12px; padding: 12px 14px; }
+.scope-box + .scope-box { margin-top: 10px; }
+.scope-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-size: 11px; font-weight: 650; color: var(--ink-2); }
+.pwd-once { margin: 12px 0; padding: 16px; border-radius: 12px; text-align: center; background: linear-gradient(145deg, #102a23, #0c211b); color: #d8fff0; font-family: "SF Mono", ui-monospace, monospace; font-size: 22px; letter-spacing: .12em; }
+
+/* ---------- 登录、首次改密码（整页，无侧栏） ---------- */
+.login-shell { min-height: 100vh; display: grid; grid-template-columns: minmax(360px, 1fr) minmax(420px, 560px); background: var(--bg); }
+.login-brand {
+  padding: 44px 52px; display: flex; flex-direction: column; justify-content: space-between; color: rgba(232, 246, 240, .62);
+  background:
+    radial-gradient(520px 360px at -10% 0%, rgba(39, 137, 106, .26), transparent 60%),
+    radial-gradient(420px 420px at 110% 90%, rgba(27, 99, 81, .22), transparent 65%),
+    var(--sidebar);
+}
+.login-brand .brand { padding: 0; }
+.login-brand h2 { margin: 0 0 12px; color: #f1fbf7; font-size: 30px; font-weight: 650; letter-spacing: -.03em; line-height: 1.25; }
+.login-brand p { margin: 0; font-size: 12px; line-height: 1.8; max-width: 420px; }
+.login-points { display: flex; flex-direction: column; gap: 10px; margin-top: 26px; }
+.login-points div { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: rgba(232, 246, 240, .74); }
+.login-points svg { width: 15px; height: 15px; fill: none; stroke: #61e3b7; stroke-width: 1.8; }
+.login-panel { display: grid; place-items: center; padding: 40px 32px; }
+.login-card { width: 100%; max-width: 372px; }
+.login-card h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.03em; color: #10211c; }
+.login-card .sub { margin: 6px 0 22px; color: var(--muted); font-size: 11.5px; }
+.login-card .field { margin-bottom: 13px; }
+.login-card .btn.primary { width: 100%; height: 39px; margin-top: 4px; font-size: 12px; }
+.login-foot { margin-top: 18px; color: var(--muted-2); font-size: 9.8px; line-height: 1.7; }
+.pwd-rules { display: flex; flex-direction: column; gap: 5px; margin: 4px 0 14px; font-size: 10px; color: var(--muted); }
+.pwd-rules span { display: flex; align-items: center; gap: 6px; }
+.pwd-rules i { width: 6px; height: 6px; border-radius: 50%; background: #cfdad5; }
+.pwd-rules .ok { color: var(--accent-ink); }
+.pwd-rules .ok i { background: var(--accent); }
+.demo-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px dashed #dfe7e3; font-size: 9.5px; color: var(--muted-2); }
+
+/* ---------- 原型专用（正式系统不要） ---------- */
+.proto-note { display: flex; align-items: center; gap: 7px; margin-bottom: 16px; font-size: 10px; color: #9a722e; }
+.proto-note .demo-pill { flex: 0 0 auto; }
+.todo-page { padding: 60px 20px; text-align: center; color: var(--muted); }
+.todo-page h2 { margin: 0 0 6px; font-size: 16px; color: var(--ink-2); }
+.nav-item .todo { font-style: normal; font-size: 9px; color: rgba(232, 246, 240, .32); border: 1px solid rgba(255, 255, 255, .1); border-radius: 4px; padding: 0 4px; }
+.toast-root .toast.warn { background: #3b2e14; }
+.toast-root .toast.warn svg { stroke: #f5c76b; }
+
+@media (max-width: 860px) {
+  .login-shell { grid-template-columns: 1fr; }
+  .login-brand { display: none; }
+  .kv { grid-template-columns: 90px 1fr; }
+  .kv > div:nth-child(4n+3) { background: transparent; color: inherit; }
+  .kv > div:nth-child(odd) { background: #f8fbf9; color: var(--muted); }
+}
+
+/* 表格卡片标题区：标题占剩余宽度，右侧操作自动换行（窄屏时上下排列） */
+.table-head > div:first-child { flex: 1 1 auto; min-width: 0; }
+.table-head > .page-actions { width: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+.card-head > div:first-child { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 860px) {
+  .table-head { flex-direction: column; }
+  .table-head > .page-actions { justify-content: flex-start; }
+}
+table.data td:first-child, table.data th:first-child { white-space: nowrap; }
+
+/* ---------- 侧栏菜单（用户 12-03 反馈：字偏大、看着不舒服） ----------
+   本系统菜单项比规划包多，规划包的侧栏会把每行压扁；这里改为不压缩、超出时滚动，
+   字号略小，并补上 Windows 的中文字体（规划包字体只列了 Mac 字体）。 */
+:root { --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }
+.nav-item, .nav-label { flex-shrink: 0; }
+.nav-item { height: 34px; font-size: 12px; letter-spacing: .01em; }
+.nav-item svg { width: 16px; height: 16px; }
+.nav-label { padding: 12px 11px 5px; }
+/* 菜单超出一屏时显示细滚动条，避免看不到下面的分组 */
+.nav { scrollbar-width: thin; scrollbar-color: rgba(220, 241, 233, .16) transparent; }
+.nav::-webkit-scrollbar { display: block; width: 4px; }
+.nav::-webkit-scrollbar-thumb { background: rgba(220, 241, 233, .16); border-radius: 2px; }
+/* 原型专用的底部卡片收成一行 */
+.sidebar-foot .local-card p, .sidebar-foot .local-card .version { display: none; }
+
+/* ---------- 窄屏（用户 12-03 反馈：小屏查看时文字竖排、页面乱） ----------
+   规划包在 860px 以下把 .page-actions 设为整行宽，会挤掉卡片头里的标题；这里让卡片头、表格头里的操作区只占自身宽度，
+   并把原来写死列数的布局改成随宽度换行。 */
+.card-head > .page-actions, .table-head > .page-actions { width: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+.card-head > .page-actions:empty, .table-head > .page-actions:empty { display: none; }
+.kpi-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.role-grid { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 15px; align-items: start; }
+@media (max-width: 1120px) {
+  .kpi-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 960px) {
+  .role-grid { grid-template-columns: 1fr; }
+  .role-list { flex-direction: row; flex-wrap: wrap; }
+  .role-item { flex: 1 1 200px; }
+}
+@media (max-width: 860px) {
+  .card-head { flex-direction: column; }
+  .card-head > .page-actions { justify-content: flex-start; }
+  .toolbar .search-field { min-width: 0 !important; flex: 1 1 180px; }
+  .kv { grid-template-columns: 90px 1fr; }
+}

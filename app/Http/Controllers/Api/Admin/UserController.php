@@ -21,7 +21,7 @@ use Spatie\Permission\Models\Role;
  * 用户与数据授权：角色、可见店铺、可见仓库。
  * 保护规则（用户 2026-12-03 确认）：
  * - 只有系统管理员能分配或去掉「系统管理员」角色，能编辑、停用、重置系统管理员账号；
- * - 任何人都不能修改自己的分公司、角色和数据授权，自己只能改姓名。
+ * - 任何人都不能修改自己的角色、数据授权和分公司，自己只能改姓名。
  */
 class UserController extends Controller
 {
@@ -35,16 +35,14 @@ class UserController extends Controller
         return response()->json($q->get()->map(fn (User $u) => $this->present($u)));
     }
 
-    /** 分配授权用的选项：可分配的角色、店铺、仓库（不是系统管理员时不列出「系统管理员」角色） */
-    public function options(Request $request): JsonResponse
+    /**
+     * 分配授权用的选项：全部角色、店铺、仓库。
+     * 「系统管理员」角色也列出：页面上对非管理员显示为不可勾选（需求说明 v1 3.12），提交时接口同样拦截。
+     */
+    public function options(): JsonResponse
     {
-        $roles = Role::query()->orderBy('id')->pluck('name');
-        if (! $this->isAdmin($request->user())) {
-            $roles = $roles->reject(fn (string $r) => $r === Permissions::ROLE_ADMIN)->values();
-        }
-
         return response()->json([
-            'roles' => $roles,
+            'roles' => Role::query()->orderBy('id')->pluck('name'),
             'stores' => Store::query()->orderBy('sort')->orderBy('id')->get(['id', 'code', 'name', 'platform', 'is_active']),
             'warehouses' => Warehouse::query()->orderBy('sort')->orderBy('id')->get(['id', 'name', 'kind', 'is_active']),
             'branches' => User::query()->whereNotNull('branch')->distinct()->orderBy('branch')->pluck('branch'),
@@ -145,7 +143,7 @@ class UserController extends Controller
                 default => $now === (string) $data[$field],
             };
             if (! $same) {
-                throw ValidationException::withMessages([$field => '不能修改自己的分公司、角色和数据授权，请让其他有权限的人修改']);
+                throw ValidationException::withMessages([$field => '不能修改自己的角色、数据授权和分公司，请让其他管理员操作']);
             }
         }
     }
