@@ -1,0 +1,136 @@
+<?php
+
+namespace App\Http\Controllers\Api\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\ShipLine;
+use App\Models\ShipWarehouseLabel;
+use App\Models\Store;
+use App\Models\StoreLabel;
+use App\Models\Warehouse;
+use App\Services\Audit;
+use App\Support\Normalize;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * 店铺与平台标签、仓库、发货表仓库写法。
+ * 改了店铺计单规则、标签或仓库写法后，已入库的行要运行 `php artisan meridian:recompute-lines` 重新计算。
+ */
+class MasterDataController extends Controller
+{
+    public function stores(): JsonResponse
+    {
+        return response()->json(Store::query()->with('labels:id,store_id,label,line_type')->orderBy('sort')->orderBy('id')->get());
+    }
+
+    public function saveStore(Request $request, ?Store $store = null): JsonResponse
+    {
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:60', Rule::unique('stores', 'code')->ignore($store?->id)],
+            'name' => 'required|string|max:100',
+            'platform' => 'nullable|string|max:60',
+            'currency' => 'required|string|size:3|exists:currencies,code',
+            'order_rule' => ['required', Rule::in([Store::RULE_STRIP_CX, Store::RULE_LAST_DASH])],
+            'is_active' => 'sometimes|boolean',
+            'sort' => 'sometimes|integer|min:0',
+        ], [], ['code' => '店铺编码', 'name' => '名称', 'order_rule' => '计单规则']);
+        $isNew = ! $store;
+        $store ??= new Store;
+        $ruleChanged = $store->exists && $store->order_rule !== $data['order_rule'];
+        $store->fill($data)->save();
+        if ($isNew) {
+            $this->assertLabelFree($data['code']);
+            $store->labels()->create(['label' => $data['code'], 'label_norm' => Normalize::key($data['code']), 'line_type' => 'normal']);
+        }
+        Audit::log($isNew ? '新建店铺' : '修改店铺', $store->code, json_encode($data, JSON_UNESCAPED_UNICODE));
+
+        return response()->json(['store' => $store->load('labels'), 'needs_recompute' => $ruleChanged && ShipLine::query()->where('store_id', $store->id)->exists()]);
+    }
+
+    public function addLabel(Request $request, Store $store): JsonResponse
+    {
+        $data = $request->validate([
+            'label' => 'required|string|max:100',
+            'line_type' => ['required', Rule::in([ShipLine::TYPE_NORMAL, ShipLine::TYPE_REISSUE, ShipLine::TYPE_SAMPLE])],
+        ], [], ['label' => '平台写法']);
+        $this->assertLabelFree($data['label']);
+        $label = $store->labels()->create(['label' => Normalize::squish($data['label']), 'label_norm' => Normalize::key($data['label']), 'line_type' => $data['line_type']]);
+        Audit::log('添加平台写法', $store->code, $label->label.'（'.(ShipLine::TYPE_NAMES[$label->line_type] ?? $label->line_type).'）');
+
+        return response()->json($label, 201);
+    }
+
+    public function deleteLabel(StoreLabel $label): JsonResponse
+    {
+        if ($label->store->labels()->count() <= 1) {
+            throw ValidationException::withMessages(['label' => '店铺至少要保留一个写法']);
+        }
+        Audit::log('删除平台写法', $label->store->code, $label->label);
+        $label->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function warehouses(): JsonResponse
+    {
+        return response()->json(Warehouse::query()->orderBy('sort')->orderBy('id')->get());
+    }
+
+    public function saveWarehouse(Request $request, ?Warehouse $warehouse = null): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:60', Rule::unique('warehouses', 'name')->ignore($warehouse?->id)],
+            'kind' => 'required|in:overseas,platform',
+            'header_aliases' => 'nullable|array', 'header_aliases.*' => 'string|max:60',
+            'external_code' => 'nullable|string|max:100',
+            'is_active' => 'sometimes|boolean',
+            'sort' => 'sometimes|integer|min:0',
+        ], [], ['name' => '仓库名称', 'kind' => '类型']);
+        $warehouse ??= new Warehouse;
+        $warehouse->fill($data)->save();
+        Audit::log('保存仓库', $warehouse->name, json_encode($data, JSON_UNESCAPED_UNICODE));
+
+        return response()->json($warehouse);
+    }
+
+    public function shipWarehouses(): JsonResponse
+    {
+        return response()->json(ShipWarehouseLabel::query()->orderBy('warehouse_name')->orderBy('label')->get());
+    }
+
+    public function saveShipWarehouse(Request $request, ?ShipWarehouseLabel $label = null): JsonResponse
+    {
+        $data = $request->validate([
+            'label' => 'required|string|max:100',
+            'warehouse_name' => 'required|string|max:60',
+            'is_real' => 'required|boolean',
+        ], [], ['label' => '发货表写法', 'warehouse_name' => '规范名称']);
+        $norm = Normalize::key($data['label']);
+        if (ShipWarehouseLabel::query()->where('label_norm', $norm)->when($label, fn ($q) => $q->whereKeyNot($label->id))->exists()) {
+            throw ValidationException::withMessages(['label' => '这个写法已经登记过']);
+        }
+        $label ??= new ShipWarehouseLabel;
+        $label->fill(['label' => Normalize::squish($data['label']), 'label_norm' => $norm, 'warehouse_name' => $data['warehouse_name'], 'is_real' => $data['is_real']])->save();
+        Audit::log('保存发货仓写法', $label->label, $label->warehouse_name.($label->is_real ? '' : '（非真实发货）'));
+
+        return response()->json($label);
+    }
+
+    public function deleteShipWarehouse(ShipWarehouseLabel $label): JsonResponse
+    {
+        Audit::log('删除发货仓写法', $label->label);
+        $label->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    private function assertLabelFree(string $label): void
+    {
+        if (StoreLabel::query()->where('label_norm', Normalize::key($label))->exists()) {
+            throw ValidationException::withMessages(['label' => "写法「{$label}」已经属于某个店铺"]);
+        }
+    }
+}

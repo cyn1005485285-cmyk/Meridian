@@ -1,0 +1,53 @@
+name: 自动检查
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root
+          MYSQL_DATABASE: meridian_test
+          MYSQL_USER: meridian
+          MYSQL_PASSWORD: ci_pass
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: meridian
+      DB_PASSWORD: ci_pass
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_mysql, zip, xml, xmlreader, fileinfo
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: 安装依赖
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          npm ci
+      - name: 准备环境
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+      - name: 代码格式（Pint）
+        run: ./vendor/bin/pint --test
+      - name: 静态检查（Larastan）
+        run: ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+      - name: 自动测试（PHPUnit）
+        run: php artisan test
+      - name: 前端类型检查与构建
+        run: npm run build
