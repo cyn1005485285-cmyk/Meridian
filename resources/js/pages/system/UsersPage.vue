@@ -57,16 +57,21 @@
             </el-table-column>
             <el-table-column label="操作" width="220" fixed="right">
                 <template #default="{ row }">
-                    <el-button link type="primary" @click="openEdit(row.id)">编辑</el-button>
-                    <el-button link type="primary" @click="resetPassword(row.id)">重置密码</el-button>
-                    <el-button v-if="row.id !== auth.user?.id" link :type="row.is_active ? 'danger' : 'success'" @click="toggleActive(row.id)">
-                        {{ row.is_active ? '停用' : '启用' }}
-                    </el-button>
+                    <template v-if="manageable(row.id)">
+                        <el-button link type="primary" @click="openEdit(row.id)">编辑</el-button>
+                        <el-button link type="primary" @click="resetPassword(row.id)">重置密码</el-button>
+                        <el-button v-if="row.id !== auth.user?.id" link :type="row.is_active ? 'danger' : 'success'" @click="toggleActive(row.id)">
+                            {{ row.is_active ? '停用' : '启用' }}
+                        </el-button>
+                    </template>
+                    <span v-else class="muted">仅系统管理员可操作</span>
                 </template>
             </el-table-column>
         </el-table>
 
         <el-dialog v-model="dialog" :title="editing ? `编辑用户：${editing.username}` : '新建用户'" width="640px" :close-on-click-modal="false">
+            <el-alert v-if="isSelf" type="info" :closable="false" show-icon class="self-note"
+                title="这是你自己的账号：可以改姓名和分公司；角色、可见店铺、可见仓库要请其他有权限的人修改。" />
             <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
                 <el-form-item label="账号" prop="username">
                     <el-input v-model="form.username" :disabled="!!editing" placeholder="登录用，字母、数字和 _ . -" />
@@ -80,17 +85,17 @@
                     </el-select>
                 </el-form-item>
                 <el-form-item label="角色" prop="roles">
-                    <el-select v-model="form.roles" multiple placeholder="可以选多个，权限取并集" style="width: 100%">
+                    <el-select v-model="form.roles" multiple :disabled="isSelf" placeholder="可以选多个，权限取并集" style="width: 100%">
                         <el-option v-for="r in options.roles" :key="r" :label="r" :value="r" />
                     </el-select>
                 </el-form-item>
                 <el-form-item label="可见店铺">
                     <div class="scope">
-                        <el-radio-group v-model="form.all_stores">
+                        <el-radio-group v-model="form.all_stores" :disabled="isSelf">
                             <el-radio :value="true">全部店铺（含以后新增的）</el-radio>
                             <el-radio :value="false">指定店铺</el-radio>
                         </el-radio-group>
-                        <el-select v-if="!form.all_stores" v-model="form.store_ids" multiple filterable collapse-tags
+                        <el-select v-if="!form.all_stores" v-model="form.store_ids" :disabled="isSelf" multiple filterable collapse-tags
                             collapse-tags-tooltip :max-collapse-tags="6" placeholder="选择店铺" style="width: 100%">
                             <el-option-group v-for="g in storeGroups" :key="g.label" :label="g.label">
                                 <el-option v-for="s in g.items" :key="s.id" :label="s.code" :value="s.id">
@@ -102,11 +107,11 @@
                 </el-form-item>
                 <el-form-item label="可见仓库">
                     <div class="scope">
-                        <el-radio-group v-model="form.all_warehouses">
+                        <el-radio-group v-model="form.all_warehouses" :disabled="isSelf">
                             <el-radio :value="true">全部仓库（含以后新增的）</el-radio>
                             <el-radio :value="false">指定仓库</el-radio>
                         </el-radio-group>
-                        <el-select v-if="!form.all_warehouses" v-model="form.warehouse_ids" multiple filterable collapse-tags
+                        <el-select v-if="!form.all_warehouses" v-model="form.warehouse_ids" :disabled="isSelf" multiple filterable collapse-tags
                             collapse-tags-tooltip :max-collapse-tags="6" placeholder="选择仓库" style="width: 100%">
                             <el-option-group label="海外仓">
                                 <el-option v-for="w in options.warehouses.filter((x) => x.kind === 'overseas')" :key="w.id" :label="w.name" :value="w.id" />
@@ -118,7 +123,7 @@
                     </div>
                 </el-form-item>
                 <el-form-item label="启用">
-                    <el-switch v-model="form.is_active" :disabled="editing?.id === auth.user?.id" />
+                    <el-switch v-model="form.is_active" :disabled="isSelf" />
                 </el-form-item>
             </el-form>
             <template #footer>
@@ -139,6 +144,7 @@ import { useAuth } from '@/stores/auth';
 import PasswordOnceDialog from '@/components/PasswordOnceDialog.vue';
 import type { StoreOption, UserRow, WarehouseOption } from '@/types';
 
+const ADMIN_ROLE = '系统管理员';
 const auth = useAuth();
 const users = ref<UserRow[]>([]);
 const loading = ref(false);
@@ -200,6 +206,15 @@ function byId(id: number): UserRow | undefined {
     return users.value.find((u) => u.id === id);
 }
 
+/** 系统管理员的账号只有系统管理员能编辑、停用、重置密码（接口也会拦） */
+function manageable(id: number): boolean {
+    const row = byId(id);
+    return !!row && (auth.isAdmin || !row.roles.includes(ADMIN_ROLE));
+}
+
+/** 正在编辑自己：角色和数据授权不能改 */
+const isSelf = computed(() => !!editing.value && editing.value.id === auth.user?.id);
+
 function openEdit(id: number) {
     const row = byId(id);
     if (!row) return;
@@ -215,9 +230,12 @@ function openEdit(id: number) {
 async function save() {
     if (!(await formRef.value?.validate().catch(() => false))) return;
     const warnings: string[] = [];
-    if (!form.roles.length) warnings.push('没有分配任何角色，登录后只能看到首页');
-    if (!form.all_stores && !form.store_ids.length) warnings.push('没有指定任何店铺，看不到任何订单和销量');
-    if (!form.all_warehouses && !form.warehouse_ids.length) warnings.push('没有指定任何仓库，看不到任何库存');
+    // 编辑自己时角色和授权不提交，也就不提示
+    if (!isSelf.value) {
+        if (!form.roles.length) warnings.push('没有分配任何角色，登录后只能看到首页');
+        if (!form.all_stores && !form.store_ids.length) warnings.push('没有指定任何店铺，看不到任何订单和销量');
+        if (!form.all_warehouses && !form.warehouse_ids.length) warnings.push('没有指定任何仓库，看不到任何库存');
+    }
     if (warnings.length) {
         try {
             await ElMessageBox.confirm(`${warnings.join('；')}。确定保存吗？`, '提示', { type: 'warning' });
@@ -226,11 +244,13 @@ async function save() {
         }
     }
     saving.value = true;
-    const payload = {
-        name: form.name, branch: form.branch || null, roles: form.roles, is_active: form.is_active,
-        all_stores: form.all_stores, store_ids: form.all_stores ? [] : form.store_ids,
-        all_warehouses: form.all_warehouses, warehouse_ids: form.all_warehouses ? [] : form.warehouse_ids,
-    };
+    const payload = isSelf.value
+        ? { name: form.name, branch: form.branch || null }
+        : {
+            name: form.name, branch: form.branch || null, roles: form.roles, is_active: form.is_active,
+            all_stores: form.all_stores, store_ids: form.all_stores ? [] : form.store_ids,
+            all_warehouses: form.all_warehouses, warehouse_ids: form.all_warehouses ? [] : form.warehouse_ids,
+        };
     try {
         if (editing.value) {
             await http.put(`/admin/users/${editing.value.id}`, payload);
@@ -288,6 +308,7 @@ async function toggleActive(id: number) {
 
 <style scoped>
 .tag { margin-right: 4px; }
+.self-note { margin-bottom: 16px; }
 .scope { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .opt-sub { margin-left: 8px; font-size: 12px; }
 </style>

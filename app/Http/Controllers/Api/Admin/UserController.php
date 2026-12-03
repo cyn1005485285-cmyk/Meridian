@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\Audit;
 use App\Support\Permissions;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,12 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
-/** 用户与数据授权：角色、可见店铺、可见仓库 */
+/**
+ * 用户与数据授权：角色、可见店铺、可见仓库。
+ * 保护规则（用户 2026-12-03 确认）：
+ * - 只有系统管理员能分配或去掉「系统管理员」角色，能编辑、停用、重置系统管理员账号；
+ * - 任何人都不能修改自己的角色和数据授权。
+ */
 class UserController extends Controller
 {
     public function index(Request $request): JsonResponse
@@ -29,11 +35,16 @@ class UserController extends Controller
         return response()->json($q->get()->map(fn (User $u) => $this->present($u)));
     }
 
-    /** 分配授权用的选项：全部角色、店铺、仓库 */
-    public function options(): JsonResponse
+    /** 分配授权用的选项：可分配的角色、店铺、仓库（不是系统管理员时不列出「系统管理员」角色） */
+    public function options(Request $request): JsonResponse
     {
+        $roles = Role::query()->orderBy('id')->pluck('name');
+        if (! $this->isAdmin($request->user())) {
+            $roles = $roles->reject(fn (string $r) => $r === Permissions::ROLE_ADMIN)->values();
+        }
+
         return response()->json([
-            'roles' => Role::query()->orderBy('id')->pluck('name'),
+            'roles' => $roles,
             'stores' => Store::query()->orderBy('sort')->orderBy('id')->get(['id', 'code', 'name', 'platform', 'is_active']),
             'warehouses' => Warehouse::query()->orderBy('sort')->orderBy('id')->get(['id', 'name', 'kind', 'is_active']),
             'branches' => User::query()->whereNotNull('branch')->distinct()->orderBy('branch')->pluck('branch'),
@@ -43,6 +54,7 @@ class UserController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request, null);
+        $this->assertMayAssignRoles($request->user(), $data);
         $password = Str::password(12, symbols: false);
         $user = DB::transaction(function () use ($data, $password) {
             $user = User::query()->create([
@@ -62,9 +74,15 @@ class UserController extends Controller
 
     public function update(Request $request, User $user): JsonResponse
     {
+        $actor = $request->user();
+        $this->assertMayManageAccount($actor, $user, '修改系统管理员的账号');
         $data = $this->validated($request, $user);
-        if ($user->id === $request->user()->id && isset($data['is_active']) && ! $data['is_active']) {
-            throw ValidationException::withMessages(['is_active' => '不能停用自己的账号']);
+        $this->assertMayAssignRoles($actor, $data);
+        if ($user->id === $actor->id) {
+            if (isset($data['is_active']) && ! $data['is_active']) {
+                throw ValidationException::withMessages(['is_active' => '不能停用自己的账号']);
+            }
+            $this->assertNotChangingOwnScope($user, $data);
         }
         $this->assertKeepsAnActiveAdmin($user, $data);
         DB::transaction(function () use ($user, $data) {
@@ -76,9 +94,76 @@ class UserController extends Controller
         return response()->json($this->present($user->fresh(['roles', 'stores', 'warehouses'])));
     }
 
+    private function isAdmin(User $user): bool
+    {
+        return $user->hasRole(Permissions::ROLE_ADMIN);
+    }
+
+    /** 系统管理员的账号只有系统管理员能编辑、停用、重置密码 */
+    private function assertMayManageAccount(User $actor, User $target, string $what): void
+    {
+        if ($this->isAdmin($target) && ! $this->isAdmin($actor)) {
+            throw new AuthorizationException("只有系统管理员才能{$what}");
+        }
+    }
+
+    /**
+     * 只有系统管理员能分配「系统管理员」角色（去掉这个角色属于编辑管理员账号，已由 assertMayManageAccount 拦下）。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertMayAssignRoles(User $actor, array $data): void
+    {
+        if (in_array(Permissions::ROLE_ADMIN, $data['roles'] ?? [], true) && ! $this->isAdmin($actor)) {
+            throw new AuthorizationException('只有系统管理员才能分配「系统管理员」角色');
+        }
+    }
+
+    /**
+     * 任何人都不能修改自己的角色和数据授权。提交的值和现在一样不算修改（编辑自己的姓名时表单可能原样带上这些字段）。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertNotChangingOwnScope(User $self, array $data): void
+    {
+        $current = [
+            'roles' => $self->getRoleNames()->all(),
+            'all_stores' => $self->all_stores,
+            'store_ids' => $self->stores()->pluck('stores.id')->all(),
+            'all_warehouses' => $self->all_warehouses,
+            'warehouse_ids' => $self->warehouses()->pluck('warehouses.id')->all(),
+        ];
+        foreach ($current as $field => $now) {
+            if (! array_key_exists($field, $data)) {
+                continue;
+            }
+            $same = is_array($now) ? $this->sameSet($now, $data[$field]) : $now === (bool) $data[$field];
+            if (! $same) {
+                throw ValidationException::withMessages([$field => '不能修改自己的角色和数据授权，请让其他有权限的人修改']);
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, int|string>  $a
+     * @param  array<int, int|string>  $b
+     */
+    private function sameSet(array $a, array $b): bool
+    {
+        $norm = function (array $x): array {
+            $x = array_values(array_unique(array_map('strval', $x)));
+            sort($x, SORT_STRING);
+
+            return $x;
+        };
+
+        return $norm($a) === $norm($b);
+    }
+
     /**
      * 目标当前是「启用的系统管理员」，而这次操作后不再是（停用，或去掉管理员角色）时，
      * 除他以外必须还有至少一个启用的系统管理员。没有提交的字段按原值算。
+     * 现在只有系统管理员能改管理员账号、且不能停用或改自己，正常走不到这里；留作兜底。
      *
      * @param  array<string, mixed>  $data
      */
@@ -103,8 +188,9 @@ class UserController extends Controller
         }
     }
 
-    public function resetPassword(User $user): JsonResponse
+    public function resetPassword(Request $request, User $user): JsonResponse
     {
+        $this->assertMayManageAccount($request->user(), $user, '重置系统管理员的密码');
         $password = Str::password(12, symbols: false);
         $user->forceFill(['password' => $password, 'must_change_password' => true, 'failed_logins' => 0, 'locked_until' => null])->save();
         Audit::log('重置密码', $user->username);
