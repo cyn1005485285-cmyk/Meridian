@@ -39,7 +39,9 @@ http.interceptors.response.use(
     (error: AxiosError<ErrorBody>) => {
         const status = error.response?.status;
         const current = router.currentRoute.value;
-        if (status === 401 && current.name !== 'login') {
+        // 首次检查登录状态（/auth/me）由路由守卫处理跳转，它知道用户原本要去的页面
+        const isSessionCheck = error.config?.url === '/auth/me';
+        if (status === 401 && current.name !== 'login' && !isSessionCheck) {
             router.replace({ name: 'login', query: { redirect: current.fullPath } });
         } else if (status === 403 && error.response?.data?.reason === 'must_change_password') {
             router.replace({ name: 'change-password' });

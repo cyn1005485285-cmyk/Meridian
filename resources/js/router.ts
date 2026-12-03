@@ -42,7 +42,8 @@ router.beforeEach(async (to) => {
     return true;
 });
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+    if (failure) return; // 导航被取消（如有未保存的改动时选了「取消」），标题不变
     document.title = `${to.meta.title ? `${String(to.meta.title)} - ` : ''}Meridian 运营系统`;
 });
 

@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { errorText } from '@/api/http';
@@ -120,6 +120,16 @@ async function save() {
         saving.value = false;
     }
 }
+
+// 刷新或关闭标签页时，有未保存的改动由浏览器提示
+function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (dirtyCount.value) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+}
+window.addEventListener('beforeunload', onBeforeUnload);
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
 onBeforeRouteLeave(async () => {
     if (!dirtyCount.value) return true;

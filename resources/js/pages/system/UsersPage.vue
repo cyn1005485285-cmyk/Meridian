@@ -214,9 +214,13 @@ function openEdit(id: number) {
 
 async function save() {
     if (!(await formRef.value?.validate().catch(() => false))) return;
-    if (!form.roles.length) {
+    const warnings: string[] = [];
+    if (!form.roles.length) warnings.push('没有分配任何角色，登录后只能看到首页');
+    if (!form.all_stores && !form.store_ids.length) warnings.push('没有指定任何店铺，看不到任何订单和销量');
+    if (!form.all_warehouses && !form.warehouse_ids.length) warnings.push('没有指定任何仓库，看不到任何库存');
+    if (warnings.length) {
         try {
-            await ElMessageBox.confirm('没有分配任何角色，这个用户登录后只能看到首页。确定保存吗？', '提示', { type: 'warning' });
+            await ElMessageBox.confirm(`${warnings.join('；')}。确定保存吗？`, '提示', { type: 'warning' });
         } catch {
             return;
         }

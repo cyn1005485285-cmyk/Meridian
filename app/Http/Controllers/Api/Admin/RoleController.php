@@ -55,13 +55,18 @@ class RoleController extends Controller
             throw ValidationException::withMessages(['name' => '系统管理员固定拥有全部权限，不能修改']);
         }
         $data = $this->validated($request, $role);
-        if (isset($data['name']) && ! array_key_exists($role->name, Permissions::ROLES)) {
+        if (isset($data['name']) && $data['name'] !== $role->name) {
+            if (array_key_exists($role->name, Permissions::ROLES)) {
+                throw ValidationException::withMessages(['name' => '内置角色不能改名']);
+            }
             $role->name = $data['name'];
             $role->save();
         }
-        $role->syncPermissions($data['permissions'] ?? []);
+        if (array_key_exists('permissions', $data)) {
+            $role->syncPermissions($data['permissions']);
+        }
         $this->flush();
-        Audit::log('修改角色权限', $role->name, implode('、', $data['permissions'] ?? []));
+        Audit::log('修改角色', $role->name, isset($data['permissions']) ? '权限：'.implode('、', $data['permissions']) : '改名');
 
         return response()->json(['ok' => true]);
     }

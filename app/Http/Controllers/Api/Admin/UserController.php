@@ -66,10 +66,7 @@ class UserController extends Controller
         if ($user->id === $request->user()->id && isset($data['is_active']) && ! $data['is_active']) {
             throw ValidationException::withMessages(['is_active' => '不能停用自己的账号']);
         }
-        if ($user->hasRole(Permissions::ROLE_ADMIN) && ! in_array(Permissions::ROLE_ADMIN, $data['roles'] ?? [], true)
-            && User::role(Permissions::ROLE_ADMIN)->where('is_active', true)->count() <= 1) {
-            throw ValidationException::withMessages(['roles' => '至少要保留一个启用的系统管理员']);
-        }
+        $this->assertKeepsAnActiveAdmin($user, $data);
         DB::transaction(function () use ($user, $data) {
             $user->forceFill(array_intersect_key($data, array_flip(['name', 'branch', 'is_active', 'all_stores', 'all_warehouses'])))->save();
             $this->syncScopes($user, $data);
@@ -77,6 +74,33 @@ class UserController extends Controller
         Audit::log('修改用户授权', $user->username, $this->scopeText($user->fresh(['roles', 'stores', 'warehouses'])));
 
         return response()->json($this->present($user->fresh(['roles', 'stores', 'warehouses'])));
+    }
+
+    /**
+     * 目标当前是「启用的系统管理员」，而这次操作后不再是（停用，或去掉管理员角色）时，
+     * 除他以外必须还有至少一个启用的系统管理员。没有提交的字段按原值算。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertKeepsAnActiveAdmin(User $user, array $data): void
+    {
+        $isActiveAdmin = $user->is_active && $user->hasRole(Permissions::ROLE_ADMIN);
+        if (! $isActiveAdmin) {
+            return;
+        }
+        $willBeActive = array_key_exists('is_active', $data) ? (bool) $data['is_active'] : $user->is_active;
+        $willBeAdmin = array_key_exists('roles', $data)
+            ? in_array(Permissions::ROLE_ADMIN, $data['roles'], true)
+            : true;
+        if ($willBeActive && $willBeAdmin) {
+            return;
+        }
+        $others = User::role(Permissions::ROLE_ADMIN)->where('is_active', true)->whereKeyNot($user->id)->count();
+        if ($others === 0) {
+            throw ValidationException::withMessages([
+                $willBeActive ? 'roles' : 'is_active' => '至少要保留一个启用的系统管理员',
+            ]);
+        }
     }
 
     public function resetPassword(User $user): JsonResponse
