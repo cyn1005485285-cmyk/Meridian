@@ -21,7 +21,7 @@
 
         <div class="workspace" @click="navOpen && (navOpen = false)">
             <header class="topbar">
-                <button class="mobile-menu" type="button" aria-label="菜单" @click.stop="navOpen = !navOpen"><Icon name="menu" /></button>
+                <button class="mobile-menu" type="button" aria-label="打开菜单" @click.stop="navOpen = !navOpen"><Icon name="menu" /></button>
                 <div class="crumb">
                     <span class="crumb-root">工作台</span><span class="crumb-sep">/</span><span>{{ route.meta.title }}</span>
                 </div>

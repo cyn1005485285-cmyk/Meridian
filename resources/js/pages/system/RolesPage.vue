@@ -180,16 +180,18 @@ async function load(keepId?: number) {
 }
 onMounted(() => load());
 
-/** 有没保存的权限修改时，换角色、离开页面、刷新都先确认 */
-async function confirmDiscard(): Promise<boolean> {
+/** 有没保存的权限修改时，换角色、离开页面、刷新都先确认（需求说明 2.5，原型「放弃未保存的修改？」） */
+async function confirmDiscard(action: '切换' | '离开' = '离开'): Promise<boolean> {
+    const name = current.value?.name ?? '';
     if (!dirty.value) return true;
     return confirmDialog({
-        eyebrow: 'UNSAVED', title: '放弃未保存的修改？', sub: current.value?.name,
-        message: '这个角色的权限有修改还没保存，离开后修改会丢失。', okText: '放弃修改',
+        eyebrow: 'UNSAVED', title: '放弃未保存的修改？', sub: name,
+        message: `「${name}」的权限有修改还没保存，${action}后这些修改会丢失。`,
+        cancelText: '继续编辑', okText: '放弃修改', danger: true,
     });
 }
 async function pick(id: number) {
-    if (id === current.value?.id || !(await confirmDiscard())) return;
+    if (id === current.value?.id || !(await confirmDiscard('切换'))) return;
     currentId.value = id;
 }
 onBeforeRouteLeave(() => confirmDiscard());
@@ -218,7 +220,7 @@ async function savePerms() {
 const nameDialog = ref<{ mode: 'new' | 'rename'; value: string; error: string } | null>(null);
 
 async function openNew() {
-    if (await confirmDiscard()) nameDialog.value = { mode: 'new', value: '', error: '' };
+    if (await confirmDiscard('切换')) nameDialog.value = { mode: 'new', value: '', error: '' };
 }
 function openRename() {
     nameDialog.value = { mode: 'rename', value: current.value?.name ?? '', error: '' };
