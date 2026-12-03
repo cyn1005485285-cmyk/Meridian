@@ -211,7 +211,7 @@ class UserController extends Controller
     private function validated(Request $request, ?User $user): array
     {
         return $request->validate([
-            'username' => [$user ? 'prohibited' : 'required', 'string', 'max:50', 'regex:/^[A-Za-z0-9_.\-]+$/', Rule::unique('users', 'username')],
+            'username' => [$user ? 'prohibited' : 'required', 'string', 'max:50', 'regex:/^[A-Za-z0-9_.@\-]+$/', Rule::unique('users', 'username')],
             'name' => [$user ? 'sometimes' : 'required', 'string', 'max:50'],
             'branch' => 'nullable|string|max:20',
             'is_active' => 'sometimes|boolean',
@@ -220,7 +220,7 @@ class UserController extends Controller
             'roles' => 'sometimes|array', 'roles.*' => 'string|exists:roles,name',
             'store_ids' => 'sometimes|array', 'store_ids.*' => 'integer|exists:stores,id',
             'warehouse_ids' => 'sometimes|array', 'warehouse_ids.*' => 'integer|exists:warehouses,id',
-        ], ['username.regex' => '账号只能用字母、数字和 _ . -'], ['username' => '账号', 'name' => '姓名']);
+        ], ['username.regex' => '账号只能用字母、数字和 _ . - @'], ['username' => '账号', 'name' => '姓名']);
     }
 
     /** @param array<string, mixed> $data */

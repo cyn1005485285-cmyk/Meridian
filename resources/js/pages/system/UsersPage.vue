@@ -84,8 +84,8 @@
         <div class="form-grid">
             <div class="field">
                 <label for="uf-username">账号<em>*</em></label>
-                <input id="uf-username" v-model="form.username" class="input" :disabled="!!editing" placeholder="字母、数字和 _ . -">
-                <small>{{ editing ? '账号建好后不能修改' : '登录用，建好后不能修改' }}</small>
+                <input id="uf-username" v-model="form.username" class="input" :disabled="!!editing" placeholder="字母、数字和 _ . - @，可用邮箱">
+                <small>{{ editing ? '账号建好后不能修改' : '登录用，建好后不能修改；武汉员工用企业邮箱' }}</small>
             </div>
             <div class="field">
                 <label for="uf-name">姓名<em>*</em></label>
@@ -267,7 +267,8 @@ async function save() {
     const username = form.username.trim();
     if (!editing.value) {
         if (!username) return void (formError.value = '账号必填');
-        if (!/^[A-Za-z0-9_.-]+$/.test(username)) return void (formError.value = '账号只能用字母、数字和 _ . -');
+        if (!/^[A-Za-z0-9_.@-]+$/.test(username)) return void (formError.value = '账号只能用字母、数字和 _ . - @');
+        if (username.length > 50) return void (formError.value = '账号最多 50 个字');
     }
     if (!form.name.trim()) return void (formError.value = '姓名必填');
 
