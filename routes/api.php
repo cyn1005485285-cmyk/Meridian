@@ -80,7 +80,6 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::put('roles/{role}', [RoleController::class, 'update']);
                 Route::delete('roles/{role}', [RoleController::class, 'destroy']);
             });
-            Route::get('roles/options', [RoleController::class, 'options'])->middleware('permission:admin.users');
             Route::middleware('permission:admin.master')->group(function () {
                 Route::get('stores', [MasterDataController::class, 'stores']);
                 Route::post('stores', [MasterDataController::class, 'saveStore']);
