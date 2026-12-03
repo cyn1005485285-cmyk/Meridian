@@ -142,5 +142,8 @@ class RosterUsersTest extends TestCase
             ->assertStatus(422)->assertJsonPath('errors.username.0', '账号只能用字母、数字和 _ . - @');
         $this->postJson('/api/admin/users', ['username' => '中文账号', 'name' => '中文'])->assertStatus(422);
         $this->postJson('/api/admin/users', ['username' => str_repeat('a', 46).'@x.co', 'name' => '过长'])->assertStatus(422);
+        // 只差大小写也算同一个账号（库的排序规则不区分大小写），登录时大小写也不影响
+        $this->postJson('/api/admin/users', ['username' => 'HE.YY@Example.com', 'name' => '大小写'])
+            ->assertStatus(422)->assertJsonPath('errors.username.0', '账号已存在。');
     }
 }
