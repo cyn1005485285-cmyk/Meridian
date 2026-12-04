@@ -47,6 +47,10 @@ class CreateRosterUsers extends Command
 
     public const BRANCH = '武汉';
 
+    /**
+     * 按名册建账号：读名册（有问题就一个都不建）→ 检查需要的角色都已存在 → 跳过已存在的账号
+     * → --dry-run 只显示统计 → 读统一初始密码 → 在一个事务里逐个建账号、记操作日志。
+     */
     public function handle(): int
     {
         try {
@@ -208,7 +212,11 @@ class CreateRosterUsers extends Command
         return $password;
     }
 
-    /** @param array<int, array{role: string}> $people */
+    /**
+     * 输出一行统计：新建（或将新建）几个账号、各角色几个、已存在跳过几个。不显示姓名和邮箱。
+     *
+     * @param  array<int, array{role: string}>  $people
+     */
     private function summary(array $people, int $skipped, string $verb): void
     {
         $byRole = array_count_values(array_column($people, 'role'));

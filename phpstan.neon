@@ -1,3 +1,4 @@
+# 静态检查（Larastan）配置：只查 app 目录，级别 5。模型字段要在类注释里写 @property，不要用 ignore 压掉报错。
 includes:
     - vendor/larastan/larastan/extension.neon
 

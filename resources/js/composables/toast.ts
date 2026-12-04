@@ -8,9 +8,11 @@ export interface ToastItem {
     out: boolean;
 }
 
+/** 当前显示的提示列表（可以同时有几条）。 */
 export const toasts = reactive<ToastItem[]>([]);
 let seq = 0;
 
+/** 弹出一条提示：type 为空是成功（绿），warn 是提醒（黄），error 是错误（红）；2.6 秒后淡出移除。 */
 export function toast(message: string, type: ToastItem['type'] = '') {
     const item: ToastItem = { id: ++seq, message, type, out: false };
     toasts.push(item);

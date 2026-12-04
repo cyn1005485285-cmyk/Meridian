@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 /** 汇率：每日 EUR 等 → USD */
 class FxController extends Controller
 {
+    /** 汇率列表（权限点 admin.fx）：按日期倒序，可按币种筛选，每页 50 条；同时返回币种清单给下拉。 */
     public function index(Request $request): JsonResponse
     {
         $q = FxRate::query()->orderByDesc('rate_date')->orderBy('base');
@@ -54,6 +55,7 @@ class FxController extends Controller
         return response()->json(['saved' => $n]);
     }
 
+    /** 删除某一天某个币种的汇率，先记操作日志再删。 */
     public function destroy(FxRate $rate): JsonResponse
     {
         Audit::log('删除汇率', $rate->base.' '.$rate->rate_date->format('Y-m-d'));

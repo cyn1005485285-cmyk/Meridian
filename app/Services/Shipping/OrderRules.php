@@ -16,6 +16,11 @@ use App\Support\Normalize;
  */
 final class OrderRules
 {
+    /**
+     * 按店铺计单规则算母单号。
+     * last_dash（OS、HD）：取最后一个「-」前面的部分，没有「-」或「-」在开头时用整个单号，如 483815288-1 → 483815288；
+     * strip_cx（其他店铺）：去掉末尾的 -C数字（不区分大小写），如 PO-211-0001-C1 → PO-211-0001。
+     */
     public static function parentNo(string $orderNo, string $rule): string
     {
         $orderNo = Normalize::squish($orderNo);
@@ -32,16 +37,19 @@ final class OrderRules
         return ($stripped === null || $stripped === '') ? $orderNo : $stripped;
     }
 
+    /** 客户名的比较形式：去首尾空格、合并连续空格、转小写；为空时是空字符串。 */
     public static function nameKey(?string $customerName): string
     {
         return Normalize::key($customerName);
     }
 
+    /** 订单键 = 母单号 + 归一后的客户名（取 sha1 定长存储）。同一店铺内订单键相同的行算一个订单。 */
     public static function orderKey(string $parentNo, ?string $customerName): string
     {
         return sha1($parentNo."\x1f".self::nameKey($customerName));
     }
 
+    /** 出库行唯一键 = 店铺 ID + 完整订单号 + 归一后的客户名（取 sha1 定长存储）。重复上传时按它找到原来的行覆盖。 */
     public static function lineKey(int $storeId, string $orderNo, ?string $customerName): string
     {
         return sha1($storeId."\x1f".Normalize::squish($orderNo)."\x1f".self::nameKey($customerName));

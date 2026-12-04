@@ -12,6 +12,11 @@ use Illuminate\Http\Request;
 /** 看板：近 30 天订单与销量、需补货 SKU、库存与最近导入 */
 class DashboardController extends Controller
 {
+    /**
+     * 看板数据：截止日（SalesAnalytics::defaultCutoff）往前 30 天的订单数和销量，并和再往前 30 天对比。
+     * 有 sales.view 才返回补货统计和需补货前 10；有 inventory.view 才返回库存快照；
+     * 最近导入只列本人的，有 batches.view_all 时列所有人的。数据范围都经过 DataScope。
+     */
     public function index(Request $request, SalesAnalytics $analytics): JsonResponse
     {
         $user = $request->user();

@@ -71,13 +71,21 @@ final class Permissions
         ],
     ];
 
-    /** @return array<int, string> */
+    /**
+     * 全部权限点的键，按页面显示顺序。
+     *
+     * @return array<int, string>
+     */
     public static function keys(): array
     {
         return array_keys(self::ALL);
     }
 
-    /** @return array<int, string> */
+    /**
+     * 内置角色的初始权限；系统管理员（写作 *）展开成全部权限点；不是内置角色时返回空数组。
+     *
+     * @return array<int, string>
+     */
     public static function forRole(string $role): array
     {
         $perms = self::ROLES[$role] ?? [];

@@ -14,6 +14,7 @@ return new class extends Migration
 {
     private const ROLES = ['销售运营', '物流'];
 
+    /** 给已在用的库里的销售运营、物流补上「修改上架日期」（角色不存在就跳过）。 */
     public function up(): void
     {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -27,6 +28,7 @@ return new class extends Migration
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
+    /** 不回退：这是数据调整，回退会去掉管理员之后可能确认过的勾选。 */
     public function down(): void
     {
         // 数据调整，不回退：回退会去掉管理员之后可能确认过的勾选

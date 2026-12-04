@@ -16,8 +16,10 @@ export interface ConfirmOptions {
     cancelText?: string | null;
 }
 
+/** 当前打开的确认弹窗（同一时间只有一个）及其结果回调。 */
 export const confirmState = shallowRef<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
 
+/** 打开确认弹窗，用户点确定返回 true，点取消、关闭或按 Esc 返回 false。已有一个打开时，旧的按取消处理。 */
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
     confirmState.value?.resolve(false);
     return new Promise((resolve) => {
@@ -25,6 +27,7 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
     });
 }
 
+/** 关闭确认弹窗并把结果交给等待的调用方。 */
 export function closeConfirm(ok: boolean) {
     const current = confirmState.value;
     confirmState.value = null;

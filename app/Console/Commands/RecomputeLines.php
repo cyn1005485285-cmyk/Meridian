@@ -19,6 +19,10 @@ class RecomputeLines extends Command
 
     protected $description = '按当前店铺规则和标签重新计算发货行的类别与订单键';
 
+    /**
+     * 逐批（每批 2000 行）重算全部发货行的行类别、母单号和订单键，有变化才写库；--dry-run 只统计会变的行数。
+     * 平台写法已经不在标签表里的行按正常行处理，最后提示有多少行。
+     */
     public function handle(SettingsService $settings): int
     {
         $classifier = new LineClassifier($settings);

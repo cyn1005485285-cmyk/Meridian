@@ -8,8 +8,10 @@ use Spatie\Permission\Models\Role;
 use Tests\Support\XlsxFixture;
 use Tests\TestCase;
 
+/** 登录、账号锁定、首次改密、数据范围和功能权限的接口测试（需求说明 3.9～3.12）。 */
 class AuthAndPermissionTest extends TestCase
 {
+    /** 连续输错密码：前几次只提示「账号或密码错误」（账号不存在时一样），到上限时提示已锁定；首次登录必须先改密码才能用其他接口。 */
     public function test_login_lockout_and_must_change_password(): void
     {
         $u = $this->makeUser(['只读'], null, null, 'ro1');
@@ -35,6 +37,7 @@ class AuthAndPermissionTest extends TestCase
         $this->getJson('/api/meta')->assertOk();
     }
 
+    /** 当前用户信息里列出可见的店铺编码和仓库名称（欢迎页用）；授权「全部」时不列。 */
     public function test_profile_lists_visible_stores_and_warehouses_for_welcome_page(): void
     {
         $this->actingAs($this->makeUser([], ['OS-MR'], ['一诺美西'], 'nobody1'));
@@ -45,6 +48,7 @@ class AuthAndPermissionTest extends TestCase
         $this->getJson('/api/auth/me')->assertJsonPath('all_stores', true)->assertJsonPath('stores', [])->assertJsonPath('warehouses', []);
     }
 
+    /** 没登录的请求返回 401；账号被停用后，原来的登录也立即失效。 */
     public function test_guest_and_inactive_user_are_rejected(): void
     {
         $this->getJson('/api/meta')->assertUnauthorized();
@@ -53,6 +57,7 @@ class AuthAndPermissionTest extends TestCase
         $this->actingAs($u)->getJson('/api/meta')->assertUnauthorized();
     }
 
+    /** 只授权部分店铺的用户只看得到这些店铺的订单；没有客户资料权限时客户名打码，没有金额权限时不返回单价和成本；没有导出、用户管理权限时 403；财务能看金额、不能看看板。 */
     public function test_store_scope_and_masking(): void
     {
         $this->makeProducts(['SKU-A']);
@@ -78,6 +83,7 @@ class AuthAndPermissionTest extends TestCase
         $this->getJson('/api/dashboard')->assertForbidden();
     }
 
+    /** 系统管理员新建用户时返回一次性初始密码、要求首次改密；能查看和修改内置角色的权限，内置角色不能删除；用户表单的选项里有全部店铺、仓库和角色。 */
     public function test_admin_manages_users_and_roles(): void
     {
         $this->actingAs($this->makeUser());
@@ -99,6 +105,7 @@ class AuthAndPermissionTest extends TestCase
         $this->assertContains('财务', $opts->json('roles'));
     }
 
+    /** 管理员不能停用自己、不能去掉自己的管理员角色；「系统管理员」角色固定拥有全部权限，不能修改；重置别人的密码后要求对方首次登录改密。 */
     public function test_last_admin_cannot_be_removed_and_admin_role_is_fixed(): void
     {
         $me = $this->makeUser();
@@ -114,6 +121,7 @@ class AuthAndPermissionTest extends TestCase
         $this->assertTrue($other->fresh()->must_change_password);
     }
 
+    /** 没有用户管理权限的人调用户和角色接口都返回 403。 */
     public function test_non_admin_cannot_manage_users_or_roles(): void
     {
         $this->actingAs($this->makeUser(['销售运营'], ['OS-MR'], [], 'op9'));

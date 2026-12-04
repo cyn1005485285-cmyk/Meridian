@@ -4,11 +4,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 角色与权限表（spatie/laravel-permission 自带的迁移，表名、字段名取 config/permission.php）。
+ */
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
+    /** 建权限点、角色、用户与权限、用户与角色、角色与权限五张表。 */
     public function up(): void
     {
         $teams = config('permission.teams');
@@ -20,9 +21,7 @@ return new class extends Migration
         throw_if(empty($tableNames), 'Error: config/permission.php not loaded. Run [php artisan config:clear] and try again.');
         throw_if($teams && empty($columnNames['team_foreign_key'] ?? null), 'Error: team_foreign_key on config/permission.php not loaded. Run [php artisan config:clear] and try again.');
 
-        /**
-         * See `docs/prerequisites.md` for suggested lengths on 'name' and 'guard_name' if "1071 Specified key was too long" errors are encountered.
-         */
+        // 遇到 MySQL「1071 Specified key was too long」时，按 spatie 文档 docs/prerequisites.md 调整 name、guard_name 的长度
         Schema::create($tableNames['permissions'], static function (Blueprint $table) {
             $table->id(); // permission id
             $table->string('name');
@@ -32,9 +31,7 @@ return new class extends Migration
             $table->unique(['name', 'guard_name']);
         });
 
-        /**
-         * See `docs/prerequisites.md` for suggested lengths on 'name' and 'guard_name' if "1071 Specified key was too long" errors are encountered.
-         */
+        // 遇到 MySQL「1071 Specified key was too long」时，按 spatie 文档 docs/prerequisites.md 调整 name、guard_name 的长度
         Schema::create($tableNames['roles'], static function (Blueprint $table) use ($teams, $columnNames) {
             $table->id(); // role id
             if ($teams || config('permission.testing')) { // permission.testing is a fix for sqlite testing
@@ -119,9 +116,7 @@ return new class extends Migration
             ->forget(config('permission.cache.key'));
     }
 
-    /**
-     * Reverse the migrations.
-     */
+    /** 回滚：删掉这五张表。 */
     public function down(): void
     {
         $tableNames = config('permission.table_names');

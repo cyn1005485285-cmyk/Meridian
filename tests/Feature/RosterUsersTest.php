@@ -18,12 +18,17 @@ class RosterUsersTest extends TestCase
 
     private const TEST_PASSWORD = 'Fixture2026pw';
 
-    /** @param array<int, array<int, mixed>> $rows */
+    /**
+     * 用给定的行生成一份虚构的员工名册（表头和真实名册一样）。
+     *
+     * @param  array<int, array<int, mixed>>  $rows
+     */
     private function roster(array $rows): string
     {
         return XlsxFixture::upload(['Sheet1' => [self::HEADER, ...$rows]], 'roster.xlsx')->getRealPath();
     }
 
+    /** 在临时目录生成一个统一初始密码文件（MERIDIAN_INITIAL_PASSWORD=…）。 */
     private function passwordFile(string $password = self::TEST_PASSWORD): string
     {
         $path = tempnam(sys_get_temp_dir(), 'pw');
@@ -32,7 +37,11 @@ class RosterUsersTest extends TestCase
         return $path;
     }
 
-    /** @return array<int, array<int, mixed>> */
+    /**
+     * 一份虚构名册：覆盖各职位（含不建账号的职位）、邮箱带首尾空格、部门和职位不一致等情况。
+     *
+     * @return array<int, array<int, mixed>>
+     */
     private function sampleRows(): array
     {
         return [
@@ -49,6 +58,7 @@ class RosterUsersTest extends TestCase
         ];
     }
 
+    /** 按职位定角色建账号：账号是企业邮箱、分公司武汉、首次登录必须改密码；只有系统管理员给全部店铺和仓库；每个账号记一条操作日志；能用邮箱登录。 */
     public function test_creates_accounts_by_position_with_rules(): void
     {
         $before = User::query()->count();
@@ -85,6 +95,7 @@ class RosterUsersTest extends TestCase
             ->assertOk()->assertJsonPath('must_change_password', true);
     }
 
+    /** 已存在的账号跳过、不覆盖原来的角色和密码；全部已存在时提示没有需要新建的。 */
     public function test_existing_accounts_are_skipped_and_not_overwritten(): void
     {
         $existing = $this->makeUser(['只读'], null, null, 'op.a@example.com');
@@ -102,6 +113,7 @@ class RosterUsersTest extends TestCase
             ->assertSuccessful();
     }
 
+    /** 名册里有没约定的职位、不合规的邮箱或重复的邮箱（不分大小写）时，报出问题行，一个账号都不建。 */
     public function test_unknown_position_or_bad_email_stops_without_creating_anyone(): void
     {
         $before = User::query()->count();
@@ -121,6 +133,7 @@ class RosterUsersTest extends TestCase
         $this->assertSame($before, User::query()->count());
     }
 
+    /** 没给统一初始密码、或密码不符合规则时不建账号；--dry-run 只显示统计、不写库。 */
     public function test_password_must_be_given_and_follow_rules(): void
     {
         $before = User::query()->count();
@@ -134,6 +147,7 @@ class RosterUsersTest extends TestCase
         $this->assertSame($before, User::query()->count());
     }
 
+    /** 用户管理里新建账号也可以用邮箱；空格、中文、超过 50 字的账号被拒；只差大小写算同一个账号。 */
     public function test_account_may_be_an_email_when_created_in_user_management(): void
     {
         $this->actingAs($this->makeUser());

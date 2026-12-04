@@ -28,6 +28,7 @@ class ImportService
         ImportBatch::KIND_PRODUCTS => 'products.manage',
     ];
 
+    /** 能不能导入这种文件：发货表要 import.shipping，库存表要 import.inventory，商品清单要 products.manage。 */
     public function canImport(User $user, string $kind): bool
     {
         $perm = self::KIND_PERMISSION[$kind] ?? null;
@@ -35,11 +36,16 @@ class ImportService
         return $perm !== null && $user->can($perm);
     }
 
+    /** 能不能看这个批次：自己上传的，或有 batches.view_all。 */
     public function canView(User $user, ImportBatch $batch): bool
     {
         return $batch->user_id === $user->id || $user->can('batches.view_all');
     }
 
+    /**
+     * 能不能撤销这个批次（v0.1.0）：自己上传且仍有导入权限，或有 batches.revoke_all。
+     * v1 起 batches.revoke_all 已从权限点清单去掉，只有系统管理员通过 Gate::before 能撤销别人的；恢复导入时整个撤销功能去掉。
+     */
     public function canRevoke(User $user, ImportBatch $batch): bool
     {
         return $user->can('batches.revoke_all')
@@ -107,6 +113,7 @@ class ImportService
         return $this->dispatch($batch, 'preview');
     }
 
+    /** 确认入库：只有「已预览」的批次能入库，状态改成「入库中」后执行（小文件当场、大文件交给后台任务）。 */
     public function commit(ImportBatch $batch): ImportBatch
     {
         $this->assertStatus($batch, ['previewed']);
@@ -162,6 +169,10 @@ class ImportService
         }
     }
 
+    /**
+     * 撤销已入库的批次（v0.1.0；v1 起不做撤销）：按导入时记下的修改前的值恢复，状态改成「已撤销」并记操作日志。
+     * 和入库共用同一把锁，避免撤销和别的入库同时进行。
+     */
     public function revoke(ImportBatch $batch, User $user): array
     {
         if (! $this->canRevoke($user, $batch)) {
@@ -189,6 +200,7 @@ class ImportService
         $batch->forceFill(['status' => 'discarded'])->save();
     }
 
+    /** 后台任务是否在运行：最近 2 分钟内有心跳（AppServiceProvider 里每轮循环更新）就算在运行。 */
     public function queueAlive(): bool
     {
         $beat = Cache::get('queue:heartbeat');
@@ -196,6 +208,7 @@ class ImportService
         return $beat !== null && now()->diffInSeconds($beat, true) < 120;
     }
 
+    /** 执行预览或入库：文件不超过 meridian.import_sync_max_bytes（默认 3 MB），或队列是同步模式时当场执行；否则交给后台任务 ProcessImport。 */
     private function dispatch(ImportBatch $batch, string $phase): ImportBatch
     {
         $max = (int) config('meridian.import_sync_max_bytes', 3 * 1024 * 1024);
@@ -208,7 +221,11 @@ class ImportService
         return $batch->refresh();
     }
 
-    /** @param array<int, string> $allowed */
+    /**
+     * 批次当前状态不在允许的范围内时报错（多半是页面没刷新，比如别的窗口已经入库了）。
+     *
+     * @param  array<int, string>  $allowed
+     */
     private function assertStatus(ImportBatch $batch, array $allowed): void
     {
         if (! in_array($batch->status, $allowed, true)) {
@@ -216,6 +233,7 @@ class ImportService
         }
     }
 
+    /** 入库统计拼成一行文字（文件名：各状态行数），写进操作日志。 */
     private function describe(ImportBatch $batch): string
     {
         $s = $batch->summary ?? [];

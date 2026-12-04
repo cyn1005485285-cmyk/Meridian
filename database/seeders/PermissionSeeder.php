@@ -15,6 +15,10 @@ use Spatie\Permission\PermissionRegistrar;
  */
 class PermissionSeeder extends Seeder
 {
+    /**
+     * 同步权限点：清单里有的建好，清单里去掉的从库里删掉（各角色上的勾选一并去掉）；
+     * 内置角色不存在时按初始权限创建，已存在的不动（以管理员在页面上的调整为准）；系统管理员每次都同步为全部权限点。
+     */
     public function run(): void
     {
         app(PermissionRegistrar::class)->forgetCachedPermissions();

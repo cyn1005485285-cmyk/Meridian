@@ -4,8 +4,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 库存相关表：库存快照、快照明细、库存批次（预留）。
+ */
 return new class extends Migration
 {
+    /** 建库存相关的三张表。 */
     public function up(): void
     {
         // 每次上传可用库存表 = 一份完整快照；当前库存取最后上传的一份
@@ -21,6 +25,7 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // 表 stock_snapshot_lines：库存快照明细：某份快照里某个 SKU 在某个仓库的可用数量
         Schema::create('stock_snapshot_lines', function (Blueprint $table) {
             $table->id();
             $table->foreignId('snapshot_id')->constrained('stock_snapshots')->cascadeOnDelete();
@@ -46,6 +51,7 @@ return new class extends Migration
         });
     }
 
+    /** 回滚：删掉这三张表。 */
     public function down(): void
     {
         Schema::dropIfExists('stock_lots');

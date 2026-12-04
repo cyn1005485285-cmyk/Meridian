@@ -16,14 +16,28 @@ use App\Http\Controllers\Api\SalesController;
 use App\Http\Controllers\Api\StockController;
 use Illuminate\Support\Facades\Route;
 
+/*
+ * 接口路由，前缀 /api（在 routes/web.php 里挂到 web 中间件组下：同域 Session + CSRF）。
+ * 中间件说明：
+ * - auth：必须登录；active：账号被停用就立即退出（EnsureActiveUser）；
+ * - pwd.changed：还没改初始密码时只能用登录、退出、改密码几个接口（EnsurePasswordChanged）；
+ * - permission:xxx：要有这个权限点（spatie；系统管理员通过 Gate::before 全部通过）；
+ * - admin:功能名：只有持有「系统管理员」角色的人能用，不看权限点（EnsureSystemAdmin）。
+ * 店铺、仓库的数据范围不在路由上控制，由各控制器经 DataScope 过滤。
+ */
+
+// 登录：每个 IP 每分钟最多 20 次
 Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
 
 Route::middleware(['auth', 'active'])->group(function () {
+    // 改密码之前也能用：当前用户信息、退出、改密码
     Route::get('auth/me', [AuthController::class, 'me']);
     Route::post('auth/logout', [AuthController::class, 'logout']);
     Route::post('auth/password', [AuthController::class, 'changePassword']);
 
+    // 以下接口都要先改过初始密码
     Route::middleware('pwd.changed')->group(function () {
+        // 页面下拉选项（可见店铺、仓库等）
         Route::get('meta', [MetaController::class, 'index']);
 
         Route::get('dashboard', [DashboardController::class, 'index'])->middleware('permission:dashboard.view');
@@ -38,12 +52,14 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('stock/snapshots', [StockController::class, 'snapshots']);
         });
 
+        // 订单与出库明细、待补录（第二批页面）
         Route::get('orders', [OrderController::class, 'index'])->middleware('permission:orders.view');
         Route::get('orders/export', [OrderController::class, 'export'])->middleware('permission:orders.export');
         Route::get('orders/{line}', [OrderController::class, 'show'])->middleware('permission:orders.view')->whereNumber('line');
         Route::get('pending-amounts', [OrderController::class, 'pending'])->middleware('permission:orders.fill_amount');
         Route::put('ship-lines/{line}/amounts', [OrderController::class, 'fillAmounts'])->middleware('permission:orders.fill_amount');
 
+        // 导入中心：权限按文件种类在 ImportService 里判断（import.shipping / import.inventory / products.manage）
         Route::get('imports', [ImportController::class, 'index']);
         Route::post('imports', [ImportController::class, 'store']);
         Route::get('imports/{batch}', [ImportController::class, 'show']);
@@ -54,18 +70,23 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('imports/{batch}/revoke', [ImportController::class, 'revoke']);
         Route::delete('imports/{batch}', [ImportController::class, 'discard']);
 
+        // 商品清单
         Route::get('products', [ProductController::class, 'index'])->middleware('permission:products.view');
         Route::get('products/template', [ProductController::class, 'template'])->middleware('permission:products.view');
         Route::post('products', [ProductController::class, 'store'])->middleware('permission:products.manage');
         Route::put('products/{product}', [ProductController::class, 'update'])->middleware('permission:products.manage');
 
+        // 汇率：维护要 admin.fx；有 orders.amount 的人也能查看
         Route::get('fx-rates', [FxController::class, 'index'])->middleware('permission:admin.fx|orders.amount');
         Route::post('fx-rates', [FxController::class, 'store'])->middleware('permission:admin.fx');
         Route::delete('fx-rates/{rate}', [FxController::class, 'destroy'])->middleware('permission:admin.fx');
 
+        // 操作日志
         Route::get('audit-logs', [AuditController::class, 'index'])->middleware('permission:audit.view');
 
+        // 系统管理：用户、角色、主数据、系统参数
         Route::prefix('admin')->group(function () {
+            // 用户与数据授权（保护规则见 UserController）
             Route::middleware('permission:admin.users')->group(function () {
                 Route::get('users', [UserController::class, 'index']);
                 Route::get('users/options', [UserController::class, 'options']);
@@ -80,6 +101,7 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::put('roles/{role}', [RoleController::class, 'update']);
                 Route::delete('roles/{role}', [RoleController::class, 'destroy']);
             });
+            // 店铺与平台写法、仓库、发货表仓库写法
             Route::middleware('permission:admin.master')->group(function () {
                 Route::get('stores', [MasterDataController::class, 'stores']);
                 Route::post('stores', [MasterDataController::class, 'saveStore']);
@@ -94,6 +116,7 @@ Route::middleware(['auth', 'active'])->group(function () {
                 Route::put('ship-warehouse-labels/{label}', [MasterDataController::class, 'saveShipWarehouse']);
                 Route::delete('ship-warehouse-labels/{label}', [MasterDataController::class, 'deleteShipWarehouse']);
             });
+            // 系统参数（第三批页面）
             Route::middleware('permission:admin.settings')->group(function () {
                 Route::get('settings', [SettingController::class, 'show']);
                 Route::put('settings', [SettingController::class, 'update']);

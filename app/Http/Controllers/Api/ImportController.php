@@ -16,8 +16,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** 导入中心：发货情况表、可用库存表、商品清单 */
 class ImportController extends Controller
 {
+    /** 注入导入服务（上传、预览、入库、撤销都在 ImportService 里）。 */
     public function __construct(private readonly ImportService $imports) {}
 
+    /**
+     * 导入记录列表：不含已放弃的；没有 batches.view_all 的人只看自己上传的。
+     * 同时返回本人能导入哪几种文件（can），页面据此显示上传按钮。
+     */
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -40,6 +45,7 @@ class ImportController extends Controller
         ]);
     }
 
+    /** 上传文件并立刻解析出预览（发货表默认选全部业务页）。文件大小上限取配置 meridian.upload_max_kb。 */
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -53,6 +59,7 @@ class ImportController extends Controller
         return response()->json($this->present($batch, $request->user(), true), 201);
     }
 
+    /** 一个导入批次的详情（含预览统计和各页情况）。只能看自己的，或有 batches.view_all。 */
     public function show(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeView($request, $batch);
@@ -60,6 +67,7 @@ class ImportController extends Controller
         return response()->json($this->present($batch, $request->user(), true));
     }
 
+    /** 批次里的问题行（失败、冲突等），可按状态和关键字筛选、分页；counts 是各状态的行数。 */
     public function rows(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeView($request, $batch);
@@ -96,6 +104,7 @@ class ImportController extends Controller
         }, '待建档SKU_导入记录'.$batch->id.'.xlsx');
     }
 
+    /** 重新预览：换选业务页（发货表）、工作表或库存日期（库存表）后再解析一次。只有上传人能操作。 */
     public function preview(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeOwnerAction($request, $batch);
@@ -108,6 +117,7 @@ class ImportController extends Controller
         return response()->json($this->present($this->imports->preview($batch, $data), $request->user(), true));
     }
 
+    /** 确认入库：把预览通过的行写进库里（大文件交给后台任务）。只有上传人能操作。 */
     public function commit(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeOwnerAction($request, $batch);
@@ -115,6 +125,7 @@ class ImportController extends Controller
         return response()->json($this->present($this->imports->commit($batch), $request->user(), true));
     }
 
+    /** 撤销已入库的批次（v0.1.0 的功能；v1 起不做撤销，恢复导入时去掉）。权限判断在 ImportService::canRevoke。 */
     public function revoke(Request $request, ImportBatch $batch): JsonResponse
     {
         $result = $this->imports->revoke($batch, $request->user());
@@ -122,6 +133,7 @@ class ImportController extends Controller
         return response()->json(['result' => $result] + $this->present($batch->refresh(), $request->user(), true));
     }
 
+    /** 放弃一个还没入库的批次，删掉上传的文件和预览结果。只有上传人能操作。 */
     public function discard(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeOwnerAction($request, $batch);
@@ -130,18 +142,24 @@ class ImportController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** 能不能看这个批次：自己上传的，或有 batches.view_all。不能看就 403。 */
     private function authorizeView(Request $request, ImportBatch $batch): void
     {
         abort_unless($this->imports->canView($request->user(), $batch), 403, '只能查看自己的导入记录');
     }
 
+    /** 预览、入库、放弃只能由上传人自己做，且本人仍有这种文件的导入权限；否则 403。 */
     private function authorizeOwnerAction(Request $request, ImportBatch $batch): void
     {
         abort_unless($batch->user_id === $request->user()->id && $this->imports->canImport($request->user(), $batch->kind),
             403, '只能操作自己上传的文件');
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 批次在接口里的返回格式；full = true 时再带上导入选项、各页信息和预览统计。
+     *
+     * @return array<string, mixed>
+     */
     private function present(ImportBatch $b, $user, bool $full): array
     {
         $out = [

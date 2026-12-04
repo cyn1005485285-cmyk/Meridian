@@ -12,6 +12,8 @@ use OpenSpout\Writer\XLSX\Writer;
 final class XlsxFixture
 {
     /**
+     * 按「工作表名 => 行」在临时目录生成一个 xlsx，包装成上传文件给接口测试用。
+     *
      * @param  array<string, array<int, array<int, mixed>>>  $sheets  工作表名 => 行（第一行是表头）
      */
     public static function upload(array $sheets, string $filename = 'fixture.xlsx'): UploadedFile

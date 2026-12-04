@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 /** 动销与补货公式（调研资料里的核对例子） */
 class ReplenishmentFormulaTest extends TestCase
 {
+    /** 调研资料里的例子：近 7/15/30 天 14/30/120 件、可售 24、提前期 35、安全 14 → 加权日销 2.4、补货点 118、建议补货 94、可售 10 天。 */
     public function test_example_from_research_doc(): void
     {
         // 加权日销 = 14/7×0.5 + 30/15×0.3 + 120/30×0.2 = 1.0 + 0.6 + 0.8 = 2.4
@@ -20,6 +21,7 @@ class ReplenishmentFormulaTest extends TestCase
         $this->assertSame('需补货', $row['status']);
     }
 
+    /** 近期没有销量时可售天数显示「该期间无销量」，建议补货量为 0，状态「无销量」。 */
     public function test_no_sales_shows_note(): void
     {
         $row = SalesAnalytics::replenishRow(null, 50, 90, 35, 14);
@@ -28,6 +30,7 @@ class ReplenishmentFormulaTest extends TestCase
         $this->assertSame('无销量', $row['status']);
     }
 
+    /** 系统里的数据不足 30 天时显示「缺项」，不给加权日销和建议补货量。 */
     public function test_short_history_is_missing(): void
     {
         $row = SalesAnalytics::replenishRow(['s7' => 7, 's15' => 15, 's30' => 20], 5, 12, 35, 14);
@@ -36,6 +39,7 @@ class ReplenishmentFormulaTest extends TestCase
         $this->assertNull($row['suggest_qty']);
     }
 
+    /** 可售数量够覆盖补货点时，建议补货量为 0，状态「正常」。 */
     public function test_stock_covers_reorder_point(): void
     {
         $row = SalesAnalytics::replenishRow(['s7' => 7, 's15' => 15, 's30' => 30], 100, 60, 35, 14);
@@ -45,6 +49,7 @@ class ReplenishmentFormulaTest extends TestCase
         $this->assertSame('正常', $row['status']);
     }
 
+    /** 测试提供的例子：浮点误差不能让补货点多算 1（应为 28）。 */
     public function test_float_noise_does_not_round_up(): void
     {
         // 测试提供的例子：近 7/15/30 天 1/3/66 件，精确补货点 28，浮点直接算是 28.000000000000004
@@ -53,6 +58,7 @@ class ReplenishmentFormulaTest extends TestCase
         $this->assertSame(28, $row['suggest_qty']);
     }
 
+    /** ceilClean 去掉浮点尾差后再向上取整。 */
     public function test_ceil_clean_removes_float_noise(): void
     {
         $this->assertSame(118, SalesAnalytics::ceilClean(2.4 * 49));

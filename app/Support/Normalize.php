@@ -52,6 +52,7 @@ final class Normalize
         return preg_replace('/[\s\x{00A0}\x{3000}*：:（）()\/_\-]+/u', '', $s) ?? $s;
     }
 
+    /** 单元格是不是空的（去掉空白后什么都没有）。 */
     public static function isBlank(mixed $value): bool
     {
         return self::text($value) === '';

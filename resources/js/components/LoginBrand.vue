@@ -15,6 +15,7 @@
 </template>
 
 <script setup lang="ts">
+/** 登录页、改密码页左侧的品牌区：标志、一句话说明和三个要点（原型登录页）。 */
 import BrandMark from './BrandMark.vue';
 import Icon from './ui/Icon.vue';
 </script>

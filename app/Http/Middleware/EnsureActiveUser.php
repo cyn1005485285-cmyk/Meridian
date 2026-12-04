@@ -10,6 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
 /** 被停用的账号立即退出登录 */
 class EnsureActiveUser
 {
+    /** 每个请求都检查：登录中的账号如果已被停用，立刻退出登录并返回 401，页面会回到登录页。 */
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();

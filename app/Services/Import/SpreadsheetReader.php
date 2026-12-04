@@ -16,6 +16,7 @@ class SpreadsheetReader
 {
     public const MAX_ROWS = 500_000;
 
+    /** 打开前先看文件头：旧版 .xls 提示另存为 .xlsx；不是 xlsx（zip）格式的直接报错。 */
     public function __construct(private readonly string $path)
     {
         $head = (string) @file_get_contents($path, false, null, 0, 8);
@@ -77,7 +78,11 @@ class SpreadsheetReader
         }
     }
 
-    /** @return array<int, array{name: string, visible: bool}> */
+    /**
+     * 列出全部工作表的名称和是否可见（隐藏的工作表默认不导入）。
+     *
+     * @return array<int, array{name: string, visible: bool}>
+     */
     public function sheetList(): array
     {
         $reader = new Reader(new Options);
@@ -107,6 +112,7 @@ class SpreadsheetReader
         return $out;
     }
 
+    /** 取单元格的值：公式取 Excel 保存时算好的结果，空单元格和空字符串返回 null，日期单元格返回日期对象；时长等其他类型不认，返回 null。 */
     private static function cellValue(Cell $cell): mixed
     {
         if ($cell instanceof Cell\FormulaCell) {

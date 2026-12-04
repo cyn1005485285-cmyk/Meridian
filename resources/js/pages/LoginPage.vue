@@ -35,11 +35,16 @@ import { useAuth } from '@/stores/auth';
 const auth = useAuth();
 const route = useRoute();
 const router = useRouter();
+/** 表单：账号、密码，错误提示，是否正在提交。 */
 const username = ref('');
 const password = ref('');
 const error = ref('');
 const loading = ref(false);
 
+/**
+ * 登录：账号或密码没填时直接提示；成功后需要改初始密码的先去改密码页，
+ * 否则回到登录前要去的页面（只认站内路径、且有权限），没有就进菜单里第一个有权限的页面。
+ */
 async function submit() {
     if (!username.value.trim() || !password.value) {
         error.value = '请输入账号和密码';

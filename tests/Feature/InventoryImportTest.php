@@ -9,6 +9,7 @@ use Tests\TestCase;
 /** 可用库存表导入：空格按 0、合计行跳过、未建档 SKU 失败、覆盖为当前库存、撤销 */
 class InventoryImportTest extends TestCase
 {
+    /** 生成一份虚构的可用库存表：表头和真实表一样（11 个仓、海外仓合计、总库存合计），可以追加行。 */
     private function sheet(array $extra = []): array
     {
         $header = ['序号', 'sku', '大健云美西', '大健云美东', '基石海外仓', '商仓美西', '商仓美东', '一诺美西', 'mayson', '诺亚美西',
@@ -21,6 +22,7 @@ class InventoryImportTest extends TestCase
         ], $extra, [[4, null, 6, 1, 1, 1, 1, 11, 1, 1, 4, 1, 5, 23, 33, null]]);
     }
 
+    /** 库存导入：库存日期从文件名猜（12.1 → 12 月 1 日）；空格按 0、表尾合计行跳过；系统按各仓相加的合计和表里的合计列一致；入库后库存页的合计正确。 */
     public function test_inventory_snapshot_totals(): void
     {
         $this->makeProducts(['SKU-A', '38001', 'SKU-B']);
@@ -41,6 +43,7 @@ class InventoryImportTest extends TestCase
         $this->assertCount(3, $stock->json('rows'));
     }
 
+    /** 不在商品清单里的 SKU 判失败；撤销后当前库存回到上一份快照（v0.1.0 的撤销功能）。 */
     public function test_unknown_sku_fails_and_revoke_restores_previous_snapshot(): void
     {
         $this->makeProducts(['SKU-A', '38001', 'SKU-B']);
@@ -58,6 +61,7 @@ class InventoryImportTest extends TestCase
         $this->assertSame($first, StockSnapshot::current()->id);
     }
 
+    /** 库存表里有没登记的仓库列时，整份文件不能导入，提示先登记仓库。 */
     public function test_unknown_warehouse_column_blocks(): void
     {
         $this->makeProducts(['SKU-A']);
@@ -68,6 +72,7 @@ class InventoryImportTest extends TestCase
         $this->assertStringContainsString('新仓库X', $res->json('error'));
     }
 
+    /** 只授权部分仓库的用户，库存页只看得到这些仓库的数量和合计。 */
     public function test_warehouse_scope_limits_visible_stock(): void
     {
         $this->makeProducts(['SKU-A', '38001', 'SKU-B']);

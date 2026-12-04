@@ -25,6 +25,7 @@ use Spatie\Permission\Models\Role;
  */
 class UserController extends Controller
 {
+    /** 用户列表（权限点 admin.users），可按账号或姓名搜索，带角色、授权店铺和仓库。 */
     public function index(Request $request): JsonResponse
     {
         $q = User::query()->with(['roles:id,name', 'stores:id,code', 'warehouses:id,name'])->orderBy('id');
@@ -54,6 +55,10 @@ class UserController extends Controller
         ]);
     }
 
+    /**
+     * 新建用户：校验后检查能否分配所选角色，生成 12 位随机初始密码（首次登录必须修改），
+     * 在一个事务里建账号并写角色和数据授权，记操作日志。初始密码只在这次返回里出现一次。
+     */
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request, null);
@@ -75,6 +80,10 @@ class UserController extends Controller
         return response()->json($this->present($user->fresh(['roles', 'stores', 'warehouses'])) + ['initial_password' => $password], 201);
     }
 
+    /**
+     * 修改用户：先按保护规则检查（管理员账号只有管理员能改；不能停用自己；不能改自己的角色、授权和分公司；
+     * 至少留一个启用的系统管理员），再在一个事务里保存，记操作日志（内容是改后的角色和授权）。
+     */
     public function update(Request $request, User $user): JsonResponse
     {
         $actor = $request->user();
@@ -97,6 +106,7 @@ class UserController extends Controller
         return response()->json($this->present($user->fresh(['roles', 'stores', 'warehouses'])));
     }
 
+    /** 是否持有「系统管理员」角色。 */
     private function isAdmin(User $user): bool
     {
         return $user->hasRole(Permissions::ROLE_ADMIN);
@@ -154,6 +164,8 @@ class UserController extends Controller
     }
 
     /**
+     * 两个 ID 或名称列表是否是同一组值（不计顺序和重复）。
+     *
      * @param  array<int, int|string>  $a
      * @param  array<int, int|string>  $b
      */
@@ -197,6 +209,7 @@ class UserController extends Controller
         }
     }
 
+    /** 重置密码：生成新的 12 位随机初始密码，要求下次登录修改，同时解除锁定。系统管理员的密码只有系统管理员能重置。 */
     public function resetPassword(Request $request, User $user): JsonResponse
     {
         $this->assertMayManageAccount($request->user(), $user, '重置系统管理员的密码');
@@ -207,7 +220,12 @@ class UserController extends Controller
         return response()->json(['initial_password' => $password]);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 校验新建、编辑用户的表单。账号只能新建时填（之后不能改），只能用字母、数字和 _ . - @，最多 50 字，
+     * 不能重复（库的排序规则不区分大小写，只差大小写也算重复）。
+     *
+     * @return array<string, mixed>
+     */
     private function validated(Request $request, ?User $user): array
     {
         return $request->validate([
@@ -223,7 +241,11 @@ class UserController extends Controller
         ], ['username.regex' => '账号只能用字母、数字和 _ . - @'], ['username' => '账号', 'name' => '姓名']);
     }
 
-    /** @param array<string, mixed> $data */
+    /**
+     * 按提交的内容同步角色、授权店铺和授权仓库；没提交的项不动。
+     *
+     * @param  array<string, mixed>  $data
+     */
     private function syncScopes(User $user, array $data): void
     {
         if (array_key_exists('roles', $data)) {
@@ -237,6 +259,7 @@ class UserController extends Controller
         }
     }
 
+    /** 把角色和数据授权拼成一行文字，写进操作日志。 */
     private function scopeText(User $u): string
     {
         return '角色：'.$u->getRoleNames()->implode('、')
@@ -244,7 +267,11 @@ class UserController extends Controller
             .'；仓库：'.($u->all_warehouses ? '全部' : $u->warehouses->pluck('name')->implode('、'));
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 用户在接口里的返回格式（列表、新建、编辑共用）。锁定已过期的不显示锁定时间。
+     *
+     * @return array<string, mixed>
+     */
     private function present(User $u): array
     {
         return [

@@ -27,9 +27,19 @@ class InventoryImporter
 
     private const IGNORED_HEADERS = ['序号', '原始sku', '备注'];
 
+    /** 注入库存来源的「手动上传」实现，入库时由它写库存快照。 */
     public function __construct(private readonly ManualUploadProvider $provider) {}
 
-    /** @return array<string, mixed> */
+    /**
+     * 解析库存表（write = false 是预览，true 是入库）：
+     * 1. 在各工作表前 5 行里找表头：有 SKU 列、且至少两个已登记的仓库列；没指定工作表时取第一个可见的；
+     * 2. 表头里有没登记的仓库列就整份文件报错，先去登记仓库；
+     * 3. 逐行校验：SKU 为空的（表尾合计行）跳过，SKU 不在商品清单的判失败，同一 SKU 出现两次后一行判冲突；
+     * 4. 系统按各仓相加算合计，和表里的合计列不一致的行记下来；
+     * 5. 入库时生成一份新快照（v0.1.0 的做法，v1 起改为按 SKU 覆盖，恢复导入时调整）。问题行写进 import_rows。
+     *
+     * @return array<string, mixed>
+     */
     public function run(ImportBatch $batch, bool $write): array
     {
         $reader = new SpreadsheetReader(Storage::disk('local')->path($batch->stored_path));
@@ -198,6 +208,9 @@ class InventoryImporter
     }
 
     /**
+     * 在表头前几行里找库存表的布局：先找 SKU 列，再往右认仓库列，遇到「海外仓合计」「全渠道合计」之后的列不再当仓库。
+     * 找到至少两个仓库列才算；返回表头行号、SKU 列、各仓所在列、合计列位置，以及没登记的列。
+     *
      * @param  array<int, array<int, mixed>>  $rows
      * @param  array<string, Warehouse>  $whByHeader
      * @return array<string, mixed>|null
