@@ -10,7 +10,7 @@ namespace App\Support;
 final class Permissions
 {
     /**
-     * 权限点 => [分组, 说明]。和需求说明「已确认 v1」2.1 一致，顺序即页面上的显示顺序。
+     * 权限点 => [分组, 说明]。和需求说明当前确认版本（v1.6）2.1 一致，顺序即页面上的显示顺序。
      *
      * @var array<string, array{0: string, 1: string}>
      */
@@ -32,6 +32,7 @@ final class Permissions
         'products.view' => ['商品', '查看商品清单'],
         'products.manage' => ['商品', '新建、编辑、导入商品，上传图片'],
         'products.purchase_price' => ['商品', '查看采购价'],
+        'products.launch_date' => ['商品', '修改上架日期（只能改这一个字段）'],
 
         'import.shipping' => ['导入', '导入发货表（限授权店铺）'],
         'import.inventory' => ['导入', '导入库存表（限授权仓库）'],
@@ -50,16 +51,16 @@ final class Permissions
      */
     public const ROLE_ADMIN = '系统管理员';
 
-    /** @var array<string, array<int, string>> 内置角色 => 初始权限（需求说明 v1 2.1）；系统管理员拥有全部权限 */
+    /** @var array<string, array<int, string>> 内置角色 => 初始权限（需求说明 v1.6 2.1）；系统管理员拥有全部权限 */
     public const ROLES = [
         self::ROLE_ADMIN => ['*'],
         '销售运营' => [
             'dashboard.view', 'orders.view', 'orders.customer', 'sales.view', 'sales.export', 'inventory.view', 'products.view',
-            'import.shipping',
+            'products.launch_date', 'import.shipping',
         ],
         '物流' => [
             'orders.view', 'orders.customer', 'sales.view', 'sales.export', 'inventory.view', 'products.view', 'products.manage',
-            'import.inventory',
+            'products.launch_date', 'import.inventory',
         ],
         '财务' => [
             'orders.view', 'orders.customer', 'orders.amount', 'orders.fill_amount', 'orders.export', 'products.view',
