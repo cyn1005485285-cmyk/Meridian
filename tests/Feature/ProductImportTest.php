@@ -274,6 +274,32 @@ class ProductImportTest extends TestCase
     }
 
     /**
+     * 测试 2ccc5a5 问题 2 的 ②③：被引用的行因关系失败时，
+     * 新建的那一行失败 → 指向它的行提示「所属主 SKU 那一行（第 N 行）失败了」；
+     * 同一文件里有行要挂到 X 下，X 就不能再设所属主 SKU（v1.12「同一文件里的也算」）；X 库里已经是主 SKU 的，挂过来的行照常入库。
+     */
+    public function test_rows_pointing_at_rows_that_fail_on_relations(): void
+    {
+        $this->actingAs($this->makeUser());
+        Product::query()->create(['sku' => '90111-QN', 'status' => '在售']);
+        Product::query()->create(['sku' => '90113-BK', 'status' => '在售']);
+        $r = $this->results($this->upload([
+            $this->row(['公司SKU' => '90110-BK', '所属主SKU' => '90110-NOPE']),
+            $this->row(['公司SKU' => '90110-BK-A', '所属主SKU' => '90110-BK']),
+            $this->row(['公司SKU' => '90112-BK', '所属主SKU' => '90111-QN']),
+            $this->row(['公司SKU' => '90112-BK-A', '所属主SKU' => '90112-BK']),
+            $this->row(['公司SKU' => '90113-BK', '所属主SKU' => '90111-QN']),
+            $this->row(['公司SKU' => '90113-BK-A', '所属主SKU' => '90113-BK']),
+        ])->json('id'));
+        $this->assertSame(['fail', '所属主 SKU「90110-NOPE」未建档'], $r['2:90110-BK']);
+        $this->assertSame(['fail', '所属主 SKU 那一行（第 2 行）失败了'], $r['3:90110-BK-A']);
+        $this->assertSame(['fail', '「90112-BK」下面还挂着其他用名，不能再设所属主 SKU'], $r['4:90112-BK']);
+        $this->assertSame(['fail', '所属主 SKU 那一行（第 4 行）失败了'], $r['5:90112-BK-A']);
+        $this->assertSame(['fail', '「90113-BK」下面还挂着其他用名，不能再设所属主 SKU'], $r['6:90113-BK']);
+        $this->assertSame(['new', '新增'], $r['7:90113-BK-A']);
+    }
+
+    /**
      * 日期格式（yyyy-mm-dd）的格子里手打 20250618，Excel 存成超出日期范围的数字（显示 ####），也按 8 位年月日认（3.4，测试 25f083e 问题 3）。
      */
     public function test_eight_digit_number_in_date_formatted_cell(): void

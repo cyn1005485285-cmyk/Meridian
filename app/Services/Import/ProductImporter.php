@@ -226,9 +226,13 @@ class ProductImporter
                 $fileRow[mb_strtoupper($r['sku'])] ??= $i;
             }
         }
+        // 「下面挂着其他用名」按文件里写的算（v1.12「导入时同一文件里的也算」）：文件里有行要挂到 X 下，X 就不能再设所属主 SKU，
+        // 即使挂过来的那一行最后也失败了。再加上按当前最终状态算的（失败行的 SKU 留在库里原来的位置），两边任一挂着就算。
+        [, $planned] = $this->finalState($rows, $existing, []);
         $failed = []; // 因关系失败的行：下标 => [出错字段, 说明]
         for ($round = 0; $round < 30; $round++) {
-            [$find, $hasChildren] = $this->finalState($rows, $existing, $failed);
+            [$find, $current] = $this->finalState($rows, $existing, $failed);
+            $hasChildren = fn (string $sku) => isset($planned[mb_strtoupper($sku)]) || isset($current[mb_strtoupper($sku)]);
             $now = [];
             foreach ($rows as $i => $r) {
                 if ($r['status'] === 'fail') {
@@ -347,14 +351,14 @@ class ProductImporter
     }
 
     /**
-     * 按「库里现有的商品 + 本文件里没失败的行」算出最终状态，返回两个查询函数：
-     * find(SKU) 查最终状态（不区分大小写），hasChildren(SKU) 看下面是否挂着其他用名。
+     * 按「库里现有的商品 + 本文件里没失败的行」算出最终状态，返回 [find, 挂着其他用名的 SKU]：
+     * find(SKU) 查最终状态（不区分大小写）；第二项是下面挂着其他用名的 SKU（大写 SKU => true）。
      * 所属主 SKU 留空的更新行保留原来的所属主 SKU；分件的所属主 SKU 跟着整套走（v1.11）；「不能两层」只看其他用名、分件不算（v1.12）。
      *
      * @param  array<int, array<string, mixed>>  $rows
      * @param  Collection<string, Product>  $existing
      * @param  array<int, mixed>  $failed  因关系失败的行（下标为键），它们的改动不算进最终状态
-     * @return array{0: callable(string): (array{sku: string, main_sku: string|null}|null), 1: callable(string): bool}
+     * @return array{0: callable(string): (array{sku: string, main_sku: string|null}|null), 1: array<string, bool>}
      */
     private function finalState(array $rows, Collection $existing, array $failed): array
     {
@@ -383,10 +387,7 @@ class ProductImporter
             }
         }
 
-        return [
-            fn (string $sku) => $state[mb_strtoupper($sku)] ?? null,
-            fn (string $sku) => isset($children[mb_strtoupper($sku)]),
-        ];
+        return [fn (string $sku) => $state[mb_strtoupper($sku)] ?? null, $children];
     }
 
     /**
