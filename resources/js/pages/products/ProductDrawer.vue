@@ -110,7 +110,7 @@ import { useAuth } from '@/stores/auth';
 import type { ProductDetail } from '@/types';
 
 /**
- * 商品详情抽屉（需求说明 v1.11 3.1「交互」，原型 showProduct）：分组显示全部字段；
+ * 商品详情抽屉（需求说明 v1.12 3.1「交互」，原型 showProduct）：分组显示全部字段；
  * 「关联 SKU」列出同一主 SKU 下的其他 SKU 或分件，点了切换到那个 SKU；有 products.manage 的人可以上传或更换图片。
  */
 const props = defineProps<{ id: number; defaults: { lead_days: number; safety_days: number } }>();

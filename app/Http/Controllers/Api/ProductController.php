@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * 商品清单（需求说明 v1.11 3.1）：公司 SKU 档案。发货表、库存表的公司 SKU 必须先在这里建档（K-未建档）。
+ * 商品清单（需求说明 v1.12 3.1）：公司 SKU 档案。发货表、库存表的公司 SKU 必须先在这里建档（K-未建档）。
  * - 查看要 products.view，所有人看到全部商品（商品不分店铺、仓库）；
  * - 新增、编辑、传图片、下载导入模板要 products.manage（D-商品维护）；
  * - 最新采购价和币种要 products.purchase_price 才返回（D-采购价权限）；
@@ -309,7 +309,7 @@ class ProductController extends Controller
 
             return $p ? ['sku' => $p->sku, 'main_sku' => $p->main_sku] : null;
         };
-        // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12 草稿）
+        // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12）
         $hasChildren = fn (string $s) => $self !== null && Product::query()->where('main_sku', $s)->whereNull('set_sku')->exists();
         [$rel, $field, $err] = ProductRules::relations($sku, $main, $find, $hasChildren);
         $this->throwIf($err ? [(string) $field => $err] : []);

@@ -10,7 +10,7 @@ use OpenSpout\Reader\XLSX\Reader;
 use Tests\TestCase;
 
 /**
- * 商品清单页面的接口（需求说明 v1.11 3.1「验收标准」）。SKU 都是编造的（9xxxx 开头），不用真实资料。
+ * 商品清单页面的接口（需求说明 v1.12 3.1「验收标准」）。SKU 都是编造的（9xxxx 开头），不用真实资料。
  */
 class ProductCatalogTest extends TestCase
 {
@@ -135,7 +135,7 @@ class ProductCatalogTest extends TestCase
     }
 
     /**
-     * v1.11、v1.12 草稿：整套 SKU 是其他用名（X-T）时，分件的所属主 SKU 取 X，组装所属整套仍是 X-T；
+     * v1.11、v1.12：整套 SKU 是其他用名（X-T）时，分件的所属主 SKU 取 X，组装所属整套仍是 X-T；
      * 「不能两层」只看挂在下面的其他用名：挂着分件的整套也能设所属主 SKU，分件跟着走；挂着其他用名的不能设。
      */
     public function test_set_parts_under_alias_follow_the_main(): void

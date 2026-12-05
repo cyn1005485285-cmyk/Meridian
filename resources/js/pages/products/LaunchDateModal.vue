@@ -22,7 +22,7 @@ import http, { errorText } from '@/api/http';
 import type { ProductRow } from '@/types';
 
 /**
- * 改上架日期弹窗（需求说明 v1.11 3.1、D-上架日期，原型 editLaunch）：给只有 products.launch_date、没有 products.manage 的人用，
+ * 改上架日期弹窗（需求说明 v1.12 3.1、D-上架日期，原型 editLaunch）：给只有 products.launch_date、没有 products.manage 的人用，
  * 只有一个日期框，可以清空、可以填未来日期；后端记操作日志「上架日期 旧值 → 新值」。
  */
 const props = defineProps<{ product: Pick<ProductRow, 'id' | 'sku' | 'launch_date'> }>();

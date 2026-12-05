@@ -15,7 +15,7 @@ use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
- * 商品清单导入（需求说明 v1.11 3.4，模板见第四节）：按公司 SKU 匹配，库里没有就新增，有就更新。
+ * 商品清单导入（需求说明 v1.12 3.4，模板见第四节）：按公司 SKU 匹配，库里没有就新增，有就更新。
  * - 更新时模板里留空的列保留原值（要清空到商品清单页面编辑）；
  * - 同一文件里同一个 SKU 出现两次，两行都失败；
  * - 所属主 SKU 要是库里已有的主 SKU，或同一文件里的主 SKU 行；组装分件按写法自动识别，整套 SKU 要已建档或在同一文件里；
@@ -233,7 +233,7 @@ class ProductImporter
                     $state[$key]['main_sku'] = ProductRules::partMain($state[mb_strtoupper($part[0])]);
                 }
             }
-            // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12 草稿，知识库 03 #61）
+            // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12，知识库 03 #61）
             $children = [];
             foreach ($state as $s) {
                 if ($s['main_sku'] !== null && ! Product::parseSetPart($s['sku'])) {
@@ -317,7 +317,7 @@ class ProductImporter
             return;
         }
         if (array_key_exists('main_sku', $changes)) {
-            // 整套的所属主 SKU 变了，库里的分件跟着改（v1.12 草稿：预览「说明」里写出跟着改的分件）
+            // 整套的所属主 SKU 变了，库里的分件跟着改（v1.12：预览「说明」里写出跟着改的分件）
             $target = $changes['main_sku'] ?? $old->sku;
             $follow = array_filter($parts, fn (Product $p) => mb_strtoupper((string) $p->main_sku) !== mb_strtoupper($target));
             if ($follow) {
@@ -332,7 +332,7 @@ class ProductImporter
     }
 
     /**
-     * 「未建档」类的失败，如果指向的 SKU 是本文件里新建、但那一行自己失败了，换成指明那一行的提示（v1.12 草稿，知识库 03 #61）：
+     * 「未建档」类的失败，如果指向的 SKU 是本文件里新建、但那一行自己失败了，换成指明那一行的提示（v1.12，知识库 03 #61）：
      * 所属主 SKU →「所属主 SKU 那一行（第 N 行）失败了」，整套 SKU →「整套 SKU 那一行（第 N 行）失败了」。
      * 那个 SKU 库里已经有的不会走到这里（按库里的照常检查）。不是这种情况返回 null，用原来的提示。
      *

@@ -11,7 +11,7 @@ use Tests\Support\XlsxFixture;
 use Tests\TestCase;
 
 /**
- * 商品清单导入（需求说明 v1.11 3.4、第四节）：新增、更新、无变化、失败的判断，关系检查，采购价权限，确认时重新校验，失败文件。
+ * 商品清单导入（需求说明 v1.12 3.4、第四节）：新增、更新、无变化、失败的判断，关系检查，采购价权限，确认时重新校验，失败文件。
  * SKU 都是编造的（9xxxx 开头）。
  */
 class ProductImportTest extends TestCase
@@ -221,7 +221,7 @@ class ProductImportTest extends TestCase
         $again = $this->upload($rows);
         $this->assertEquals(['rows' => 4, 'new' => 0, 'update' => 0, 'same' => 3, 'fail' => 1], $again->json('summary.counts'));
 
-        // 只改整套的所属主 SKU：预览里写出跟着改的分件，文件里没有的分件也跟着改（v1.12 草稿）
+        // 只改整套的所属主 SKU：预览里写出跟着改的分件，文件里没有的分件也跟着改（v1.12）
         $move = $this->upload([$this->row(['公司SKU' => '90070-BK-T', '所属主SKU' => '90071-BK'])]);
         $this->assertSame(['update', '所属主SKU 90070-BK → 90071-BK；分件跟着改：90070-BK-T-1OF2、90070-BK-T-2OF2 的所属主 SKU 改为 90071-BK'],
             array_values($this->results($move->json('id')))[0]);
@@ -230,7 +230,7 @@ class ProductImportTest extends TestCase
     }
 
     /**
-     * v1.12 草稿：所属主 SKU 指向本文件里新建、但自己失败的那一行，这一行也失败并指明是第几行；
+     * v1.12：所属主 SKU 指向本文件里新建、但自己失败的那一行，这一行也失败并指明是第几行；
      * 那个主 SKU 库里已经有的，照常入库。挂着分件（没有其他用名）的主 SKU 可以设所属主 SKU。
      */
     public function test_failed_main_row_and_parts_do_not_block(): void

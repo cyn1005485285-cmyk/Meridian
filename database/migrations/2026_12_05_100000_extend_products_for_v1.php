@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * 商品表按需求说明 v1.11 3.1 扩充字段（D-商品字段、D-独立SKU、D-组装、D-币种、D-包装、D-图片、D-上架日期）。
+ * 商品表按需求说明 v1.12 3.1 扩充字段（D-商品字段、D-独立SKU、D-组装、D-币种、D-包装、D-图片、D-上架日期）。
  * v0.1.0 的「商品名称、分类、商品分层」不在 v1 的字段里，一并去掉（v1 用 SPU、款式、类型、等级代替）。
  */
 return new class extends Migration
