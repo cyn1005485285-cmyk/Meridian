@@ -25,6 +25,7 @@ class ImportController extends Controller
 
     /**
      * 导入记录列表（3.5）：不含已放弃的；没有 batches.view_all 的人只看自己上传的。
+     * 入口权限（任一导入权限或 batches.view_all）在路由上判断，和菜单一致（测试 9f319e1 轻微 2）。
      * 筛选：类型、上传人（有 batches.view_all 才有）、上传日期范围、只看有问题的批次（有失败、无权限或冲突的行）。
      * 同时返回本人能导入哪几种文件（can）和上传人选项（users）。
      */
@@ -73,15 +74,16 @@ class ImportController extends Controller
     }
 
     /**
-     * 上传文件并立刻解析出预览（发货表默认选全部业务页）。文件大小上限取配置 meridian.upload_max_kb。
-     * 同一个文件已入库或还没入库时，返回 422 和提示（K-同文件）。
+     * 上传文件并立刻解析出预览（发货表默认选全部业务页）。文件大小上限取配置 meridian.upload_max_kb（默认 50MB，需求说明 3.2），
+     * 超过时提示「单个文件不超过 50MB」。同一个文件已入库或还没入库时，返回 422 和提示（K-同文件）。
      */
     public function store(Request $request): JsonResponse
     {
+        $maxKb = (int) config('meridian.upload_max_kb');
         $request->validate([
             'kind' => ['required', Rule::in(ImportBatch::KINDS)],
-            'file' => 'required|file|max:'.config('meridian.upload_max_kb'),
-        ], [], ['file' => '文件']);
+            'file' => 'required|file|max:'.$maxKb,
+        ], ['file.max' => '单个文件不超过 '.round($maxKb / 1024).'MB'], ['file' => '文件']);
         $batch = $this->imports->upload($request->user(), $request->input('kind'), $request->file('file'));
         $batch = $this->imports->preview($batch);
 

@@ -10,7 +10,7 @@ use OpenSpout\Reader\XLSX\Reader;
 
 /**
  * 流式读取 .xlsx：只读值，公式取 Excel 保存时的计算结果，空行跳过。
- * 行号与 Excel 一致（从 1 开始），列下标从 0 开始（A=0）。
+ * 行号与 Excel 一致（从 1 开始，中间有空行也不错位），列下标从 0 开始（A=0）。
  */
 class SpreadsheetReader
 {
@@ -36,7 +36,9 @@ class SpreadsheetReader
      */
     public function rows(?array $sheets = null, ?int $maxRowsPerSheet = null): Generator
     {
-        $reader = new Reader(new Options);
+        // 保留空行：OpenSpout 不保留空行时，行迭代器的 key 是「读到的第几个非空行」，表里有空行时行号会和 Excel 对不上
+        // （测试 9f319e1 问题 1）；保留空行时 key 是 Excel 行号，空行在下面「全空就跳过」去掉
+        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
         try {
             $reader->open($this->path);
         } catch (\Throwable $e) {

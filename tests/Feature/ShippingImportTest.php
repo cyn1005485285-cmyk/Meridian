@@ -470,6 +470,51 @@ class ShippingImportTest extends TestCase
         $this->assertSame(['op1'], array_column($list->json('users'), 'name'));
     }
 
+    /**
+     * 表里有空行时行号和 Excel 一致（测试 9f319e1 问题 1）：第 1 行标题、第 2 行空、第 3 行表头、第 4、5 行数据、第 6 行空，
+     * 第 7 行 SKU 未建档 → 预览和问题行都是第 7 行；失败文件里表头还在第 3 行（上面的空行保留）。
+     */
+    public function test_row_numbers_match_excel_when_sheet_has_blank_rows(): void
+    {
+        $this->makeProducts(['SKU-A']);
+        $this->actingAs($this->makeUser());
+        $res = $this->upload(['12.1' => [
+            ['发货情况表（示例标题）'],
+            [],
+            XlsxFixture::SHIP_HEADER,
+            XlsxFixture::ship(['order' => 'N-1']),
+            XlsxFixture::ship(['order' => 'N-2']),
+            [],
+            XlsxFixture::ship(['order' => 'N-3', 'sku' => 'NOT-IN-LIST']),
+        ]]);
+        $rows = collect($this->getJson('/api/imports/'.$res->json('id').'/rows')->json('data'))->pluck('row_no', 'ref')->all();
+        $this->assertEquals(['N-1' => 4, 'N-2' => 5, 'N-3' => 7], $rows);
+        $this->assertSame(3, collect($res->json('sheets'))->firstWhere('name', '12.1')['header_row']);
+
+        $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk();
+        $path = $this->get('/api/imports/'.$res->json('id').'/failures')->assertOk()->baseResponse->getFile()->getPathname();
+        $read = collect(iterator_to_array((new SpreadsheetReader($path))->rows(), false))->keyBy('row');
+        $this->assertSame([1, 3, 4], $read->keys()->all(), '标题在第 1 行，空行保留，表头在第 3 行，失败行接在后面');
+        $this->assertSame('失败原因', $read[3]['values'][21]);
+        $this->assertSame('N-3', $read[4]['values'][6]);
+    }
+
+    /** 上传上限 50MB（需求说明 3.2）：超过时提示「单个文件不超过 50MB」。 */
+    public function test_files_over_50mb_are_rejected(): void
+    {
+        $this->actingAs($this->makeUser());
+        $big = UploadedFile::fake()->create('大文件.xlsx', 50 * 1024 + 1);
+        $this->postJson('/api/imports', ['kind' => 'shipping', 'file' => $big])
+            ->assertStatus(422)->assertJsonPath('errors.file.0', '单个文件不超过 50MB');
+    }
+
+    /** 导入记录的入口权限和菜单一致：没有任何导入权限、也没有 batches.view_all 的人（如只读）不能看列表（测试 9f319e1 轻微 2）。 */
+    public function test_records_list_requires_an_import_permission(): void
+    {
+        $this->actingAs($this->makeUser(['只读'], null, null, 'ro1'));
+        $this->getJson('/api/imports')->assertForbidden();
+    }
+
     /** 找不到发货表表头的文件：预览失败（解析失败），提示没有找到发货情况表的业务页，批次留着可以放弃。 */
     public function test_missing_headers_fail_to_parse(): void
     {

@@ -60,7 +60,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('ship-lines/{line}/amounts', [OrderController::class, 'fillAmounts'])->middleware('permission:orders.fill_amount');
 
         // 导入中心：权限按文件种类在 ImportService 里判断（import.shipping / import.inventory / products.manage）
-        Route::get('imports', [ImportController::class, 'index']);
+        Route::get('imports', [ImportController::class, 'index'])
+            ->middleware('permission:import.shipping|import.inventory|products.manage|batches.view_all');
         Route::post('imports', [ImportController::class, 'store']);
         Route::get('imports/{batch}', [ImportController::class, 'show']);
         Route::get('imports/{batch}/rows', [ImportController::class, 'rows']);

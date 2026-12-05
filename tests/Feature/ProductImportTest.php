@@ -361,4 +361,13 @@ class ProductImportTest extends TestCase
         $this->postJson('/api/imports/'.$mixed->json('id').'/commit')->assertOk();
         $this->assertFalse(Product::query()->where('sku', 'DEMO-001')->exists());
     }
+
+    /** 表里有空行时，逐行结果的行号和 Excel 一致（测试 9f319e1 问题 1，商品清单也用同一个读表方法）。 */
+    public function test_row_numbers_skip_blank_rows_like_excel(): void
+    {
+        $this->actingAs($this->makeUser());
+        $res = $this->upload([$this->row(['公司SKU' => '90071-BK']), [], $this->row(['公司SKU' => '90072-BK'])]);
+        $rows = collect($this->getJson('/api/imports/'.$res->json('id').'/rows')->json('data'))->pluck('row_no', 'ref')->all();
+        $this->assertEquals(['90071-BK' => 2, '90072-BK' => 4], $rows);
+    }
 }

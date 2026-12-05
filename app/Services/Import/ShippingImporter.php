@@ -331,7 +331,7 @@ class ShippingImporter
 
     /**
      * 生成失败文件（D-失败文件，3.2「失败文件」）写到 path：原表格式，只含失败、无权限、冲突的行，保留原页名和全部原列
-     * （含客户资料，因为客户名称是行的识别键），表头最后加「失败原因」列。表头上面的行（标题等）原样保留。
+     * （含客户资料，因为客户名称是行的识别键），表头最后加「失败原因」列。表头和它上面的行（标题、空行）原样保留在原来的行号上。
      */
     public function writeFailureFile(ImportBatch $batch, string $path): void
     {
@@ -357,7 +357,15 @@ class ShippingImporter
             $first = false;
             $writer->getCurrentSheet()->setName($name);
             $width = 0;
+            $next = 1;
             foreach ($reader->rows([$name]) as $r) {
+                // 表头和上面的行：读的时候跳过了空行，这里补上空行，让表头还在原来的行号
+                if ($r['row'] <= $sheet['header_row']) {
+                    for (; $next < $r['row']; $next++) {
+                        $writer->addRow(new Row([]));
+                    }
+                    $next++;
+                }
                 if ($r['row'] < $sheet['header_row']) {
                     $writer->addRow(new Row($cells($r['values'])));
 
