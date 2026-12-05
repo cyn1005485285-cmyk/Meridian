@@ -12,7 +12,7 @@
             <nav class="nav">
                 <template v-for="g in menu" :key="g.label">
                     <div class="nav-label">{{ g.label }}</div>
-                    <router-link v-for="i in g.items" :key="i.name" class="nav-item" :class="{ active: route.name === i.name }" :to="{ name: i.name }">
+                    <router-link v-for="i in g.items" :key="i.name" class="nav-item" :class="{ active: route.name === i.name || route.meta.menu === i.name }" :to="{ name: i.name }">
                         <Icon :name="i.icon" /><span>{{ i.title }}</span>
                     </router-link>
                 </template>

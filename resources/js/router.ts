@@ -2,6 +2,9 @@
 import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-router';
 import { useAuth } from '@/stores/auth';
 
+/** 「导入记录」的入口权限：有任一导入权限或 batches.view_all 就能进（需求说明 v1.13 3.5）。 */
+const IMPORT_RECORDS_PERMS = ['import.shipping', 'import.inventory', 'products.manage', 'batches.view_all'];
+
 /**
  * meta.title：页面标题（浏览器标签和顶栏面包屑）；meta.perm / meta.adminOnly：进入页面需要的权限，
  * 和 menu.ts 保持一致。没有权限时不跳走，框架里显示「没有这个页面的权限」（需求说明 v1 3.11）。
@@ -23,8 +26,21 @@ const router = createRouter({
                     meta: { title: '商品清单', perm: 'products.view' },
                 },
                 {
+                    path: 'imports/shipping', name: 'import-shipping', component: () => import('@/pages/imports/ShippingImportPage.vue'),
+                    meta: { title: '导入发货表', perm: 'import.shipping' },
+                },
+                {
                     path: 'imports/products', name: 'import-products', component: () => import('@/pages/imports/ProductImportPage.vue'),
                     meta: { title: '导入商品清单', perm: 'products.manage' },
+                },
+                {
+                    path: 'imports/records', name: 'import-records', component: () => import('@/pages/imports/ImportRecordsPage.vue'),
+                    meta: { title: '导入记录', perm: IMPORT_RECORDS_PERMS },
+                },
+                {
+                    path: 'imports/records/:id', name: 'import-batch', component: () => import('@/pages/imports/ImportBatchPage.vue'),
+                    // menu：侧栏高亮「导入记录」
+                    meta: { title: '导入记录 / 批次详情', perm: IMPORT_RECORDS_PERMS, menu: 'import-records' },
                 },
                 {
                     path: 'system/users', name: 'users', component: () => import('@/pages/system/UsersPage.vue'),

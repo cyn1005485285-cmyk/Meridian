@@ -191,11 +191,11 @@ class ProductImportTest extends TestCase
         $this->assertStringContainsString('等级只能填', end($rows[1]));
 
         $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk()->assertJsonPath('status', 'committed');
-        $this->postJson('/api/imports/'.$res->json('id').'/revoke')->assertStatus(422);
+        $this->postJson('/api/imports/'.$res->json('id').'/revoke')->assertNotFound();
 
         $again = $this->upload([$this->row(['公司SKU' => '90062-BK'])]);
         $this->deleteJson('/api/imports/'.$again->json('id'))->assertOk();
-        $this->assertDatabaseHas('audit_logs', ['action' => '放弃导入', 'target' => '商品清单 #'.$again->json('id')]);
+        $this->assertDatabaseHas('audit_logs', ['action' => '放弃导入', 'target' => '商品清单 '.$again->json('batch_no')]);
     }
 
     /**

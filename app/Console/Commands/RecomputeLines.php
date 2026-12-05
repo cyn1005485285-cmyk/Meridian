@@ -10,8 +10,8 @@ use App\Services\Shipping\OrderRules;
 use Illuminate\Console\Command;
 
 /**
- * 修改店铺计单规则、平台标签或发货仓写法后，重新计算已入库发货行的类别和订单键。
- * 唯一键（店铺 + 订单号 + 客户名）不变。
+ * 修改店铺计单规则、平台标签或非真实发货关键词后，重新计算已入库发货行的类别和订单键（规划「店铺计单规则或别名改了以后重算」）。
+ * 类别按需求说明 v1.13 3.2 的规则（K-类别、D-非真实、D-换货、D-多类别）重算；唯一键（店铺 + 订单号 + 客户名）不变。
  */
 class RecomputeLines extends Command
 {
@@ -20,7 +20,7 @@ class RecomputeLines extends Command
     protected $description = '按当前店铺规则和标签重新计算发货行的类别与订单键';
 
     /**
-     * 逐批（每批 2000 行）重算全部发货行的行类别、母单号和订单键，有变化才写库；--dry-run 只统计会变的行数。
+     * 逐批（每批 2000 行）重算全部发货行的行类别（全部类别和第一个类别）、母单号和订单键，有变化才写库；--dry-run 只统计会变的行数。
      * 平台写法已经不在标签表里的行按正常行处理，最后提示有多少行。
      */
     public function handle(SettingsService $settings): int
@@ -37,17 +37,18 @@ class RecomputeLines extends Command
                     $unresolved++;
                 }
                 $labelType = $resolved['label_type'] ?? 'normal';
-                $wh = $classifier->warehouse((string) $line->wh_raw);
-                $real = $wh['real'] && ! $classifier->isNotShippedMark((string) $line->mark);
-                $type = LineClassifier::lineType($labelType, $real, $line->sku !== null);
+                $cats = LineClassifier::categories($labelType, LineClassifier::isExchange((string) $line->order_date_note),
+                    $classifier->isNotShipped((string) $line->wh_raw, (string) $line->mark), $line->sku !== null);
+                $categories = implode(',', $cats);
+                $type = $cats[0] ?? ShipLine::TYPE_NORMAL;
                 $parent = OrderRules::parentNo($line->order_no, $store->order_rule);
                 $key = OrderRules::orderKey($parent, $line->customer_name);
-                if ($type !== $line->line_type || $parent !== $line->parent_no || $key !== $line->order_key) {
+                if ($categories !== $line->categories || $type !== $line->line_type || $parent !== $line->parent_no || $key !== $line->order_key) {
                     $changed++;
                     if (! $this->option('dry-run')) {
                         ShipLine::query()->whereKey($line->id)->update([
-                            'line_type' => $type, 'parent_no' => $parent, 'order_key' => $key,
-                            'wh_name' => $wh['name'], 'updated_at' => now(),
+                            'line_type' => $type, 'categories' => $categories, 'parent_no' => $parent, 'order_key' => $key,
+                            'updated_at' => now(),
                         ]);
                     }
                 }

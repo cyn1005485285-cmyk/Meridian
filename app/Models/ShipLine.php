@@ -12,18 +12,24 @@ use Illuminate\Support\Carbon;
  * 发货行（表 ship_lines）：发货情况表里的一行就是一条记录。
  * 唯一键 line_key = 店铺 + 完整订单号 + 归一后的客户名（OrderRules::lineKey），重复上传时按它覆盖。
  * order_key 是按店铺计单规则算出的「母单号 + 客户名」，数下单订单数用。
- * line_type 是行类别：只有正常发货行计入出库、动销和下单数，其他类别只保留记录。
+ * 行类别（需求说明 v1.13 3.2、K-类别、D-多类别）：categories 记这一行的全部类别（逗号分隔，空表示正常），
+ * line_type 是其中第一个（没有就是 normal），只有正常行计入出库、动销和下单数，其他类别只保留记录。
  * 地址、电话等客户资料单独存在 ship_line_contacts（ShipLineContact），按 orders.customer 权限查看。
  *
  * @property int $id
  * @property string $line_key
  * @property int $store_id
  * @property string $line_type
+ * @property string $categories
  * @property string $order_no
  * @property string $parent_no
  * @property string|null $customer_name
  * @property string $order_key
- * @property Carbon $order_date
+ * @property Carbon|null $order_date
+ * @property string|null $order_date_note
+ * @property string|null $wh_raw
+ * @property string|null $mark
+ * @property string|null $label_raw
  * @property string|null $sku
  * @property int $qty
  * @property float|null $unit_cost
@@ -41,24 +47,30 @@ class ShipLine extends Model
 
     public const TYPE_REISSUE = 'reissue';
 
+    public const TYPE_EXCHANGE = 'exchange';
+
     public const TYPE_SAMPLE = 'sample';
 
     public const TYPE_NOT_SHIPPED = 'not_shipped';
 
     public const TYPE_NO_SKU = 'no_sku';
 
-    /** 只有正常发货行计入出库、动销和下单数；其余只保留记录 */
+    /**
+     * 行类别的中文名（需求说明 v1.13 3.2「行类别」：正常 / 补发 / 换货 / 送测测评 / 非真实发货 / 公司 SKU 为空）。
+     * 只有正常行计入出库、动销和下单数；其余只保留记录。顺序也是一行有多个类别时的显示顺序。
+     */
     public const TYPE_NAMES = [
-        self::TYPE_NORMAL => '正常发货',
+        self::TYPE_NORMAL => '正常',
         self::TYPE_REISSUE => '补发',
-        self::TYPE_SAMPLE => '送测/测评',
+        self::TYPE_EXCHANGE => '换货',
+        self::TYPE_SAMPLE => '送测测评',
         self::TYPE_NOT_SHIPPED => '非真实发货',
-        self::TYPE_NO_SKU => '无公司SKU',
+        self::TYPE_NO_SKU => '公司 SKU 为空',
     ];
 
     /** 导入时比较、覆盖的字段（不含唯一键字段） */
     public const DATA_FIELDS = [
-        'label_raw', 'line_type', 'parent_no', 'customer_name', 'order_key', 'order_date', 'order_date_note',
+        'label_raw', 'line_type', 'categories', 'parent_no', 'customer_name', 'order_key', 'order_date', 'order_date_note',
         'ship_date', 'ship_date_raw', 'tracking_no', 'platform_sku', 'sku', 'qty', 'unit_cost', 'unit_price',
         'price_missing', 'cost_missing', 'currency', 'wh_raw', 'wh_name', 'mark', 'order_count_raw',
         'source_sheet', 'source_row',
@@ -79,6 +91,16 @@ class ShipLine extends Model
             'cost_missing' => 'boolean',
             'manual_updated_at' => 'datetime',
         ];
+    }
+
+    /**
+     * 这一行的全部类别（空数组表示正常行）。
+     *
+     * @return array<int, string>
+     */
+    public function categoryList(): array
+    {
+        return $this->categories === '' ? [] : explode(',', $this->categories);
     }
 
     /**

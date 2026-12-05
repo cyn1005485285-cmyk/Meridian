@@ -43,8 +43,8 @@ class InventoryImportTest extends TestCase
         $this->assertCount(3, $stock->json('rows'));
     }
 
-    /** 不在商品清单里的 SKU 判失败；撤销后当前库存回到上一份快照（v0.1.0 的撤销功能）。 */
-    public function test_unknown_sku_fails_and_revoke_restores_previous_snapshot(): void
+    /** 不在商品清单里的 SKU 判失败；库存表不做撤销（D-无撤销），撤销接口已去掉。 */
+    public function test_unknown_sku_fails_and_there_is_no_revoke(): void
     {
         $this->makeProducts(['SKU-A', '38001', 'SKU-B']);
         $this->actingAs($this->makeUser());
@@ -57,8 +57,7 @@ class InventoryImportTest extends TestCase
         $this->assertSame(['NEW-SKU'], array_column($b->json('summary.missing_skus'), 'value'));
         $this->postJson('/api/imports/'.$b->json('id').'/commit')->assertOk();
         $this->assertNotSame($first, StockSnapshot::current()->id);
-        $this->postJson('/api/imports/'.$b->json('id').'/revoke')->assertOk();
-        $this->assertSame($first, StockSnapshot::current()->id);
+        $this->postJson('/api/imports/'.$b->json('id').'/revoke')->assertNotFound();
     }
 
     /** 库存表里有没登记的仓库列时，整份文件不能导入，提示先登记仓库。 */

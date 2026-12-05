@@ -199,14 +199,6 @@ class InventoryImporter
         return $summary;
     }
 
-    /** 撤销：删除这次导入生成的快照，当前库存回到上一份 */
-    public function revoke(ImportBatch $batch): array
-    {
-        $deleted = StockSnapshot::query()->where('batch_id', $batch->id)->delete();
-
-        return ['deleted_snapshots' => $deleted];
-    }
-
     /**
      * 在表头前几行里找库存表的布局：先找 SKU 列，再往右认仓库列，遇到「海外仓合计」「全渠道合计」之后的列不再当仓库。
      * 找到至少两个仓库列才算；返回表头行号、SKU 列、各仓所在列、合计列位置，以及没登记的列。

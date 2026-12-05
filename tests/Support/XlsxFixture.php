@@ -58,7 +58,10 @@ final class XlsxFixture
             'name' => '测试客户', 'addr' => '1 Test St', 'city' => 'Testville', 'state' => 'CA', 'zip' => '90000', 'phone' => '000-000'];
         $o += $d;
 
-        return [1, $o['wh'], $o['mark'], $o['ship_date'], $o['label'], $o['date'] instanceof DateTimeInterface ? $o['date'] : new \DateTimeImmutable($o['date']),
+        // 订单日期：YYYY-MM-DD 写成日期单元格；其他文本（如 2026/12/1-replace、12/32）原样写成文本；null 是空格子
+        $date = is_string($o['date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $o['date']) ? new \DateTimeImmutable($o['date']) : $o['date'];
+
+        return [1, $o['wh'], $o['mark'], $o['ship_date'], $o['label'], $date,
             $o['order'], $o['tracking'], $o['psku'], $o['sku'], $o['k'], $o['qty'], $o['cost'], $o['price'], $o['name'], $o['addr'], null,
             $o['city'], $o['state'], $o['zip'], $o['phone']];
     }

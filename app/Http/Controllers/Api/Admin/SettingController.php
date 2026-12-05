@@ -29,6 +29,7 @@ class SettingController extends Controller
             'reissue_keywords' => 'sometimes|array', 'reissue_keywords.*' => 'string|max:20',
             'sample_keywords' => 'sometimes|array', 'sample_keywords.*' => 'string|max:20',
             'not_shipped_wh_keywords' => 'sometimes|array', 'not_shipped_wh_keywords.*' => 'string|max:20',
+            'not_shipped_wh_values' => 'sometimes|array', 'not_shipped_wh_values.*' => 'string|max:20',
             'not_shipped_marks' => 'sometimes|array', 'not_shipped_marks.*' => 'string|max:30',
             'blank_tracking_values' => 'sometimes|array', 'blank_tracking_values.*' => 'string|max:20',
         ]);

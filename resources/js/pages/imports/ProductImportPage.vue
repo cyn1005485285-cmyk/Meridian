@@ -4,6 +4,7 @@
             <a class="btn" href="/api/products/template" download><Icon name="download" />下载导入模板</a>
         </template>
     </PageHead>
+    <QueueNotice />
 
     <!-- 第 1 步：上传文件 -->
     <div v-if="step === 1" class="import-panel">
@@ -86,10 +87,10 @@
     <div v-else-if="step === 3 && batch" class="card">
         <div class="card-body">
             <Steps :cur="3" />
-            <Notice type="good">已导入。导入记录 <b>#{{ batch.id }}</b>：新增 {{ counts.new ?? 0 }}、更新 {{ counts.update ?? 0 }}、无变化 {{ counts.same ?? 0 }}、失败 {{ counts.fail ?? 0 }}。</Notice>
+            <Notice type="good">已导入。批次 <b>{{ batch.batch_no }}</b>：新增 {{ counts.new ?? 0 }}、更新 {{ counts.update ?? 0 }}、无变化 {{ counts.same ?? 0 }}、失败 {{ counts.fail ?? 0 }}。</Notice>
             <div class="toolbar">
                 <RouterLink class="btn primary" :to="{ name: 'products' }"><Icon name="box" />查看商品清单</RouterLink>
-                <a v-if="counts.fail" class="btn" :href="`/api/imports/${batch.id}/failures`" download><Icon name="download" />下载失败文件</a>
+                <a v-if="batch.can_download_failures" class="btn" :href="`/api/imports/${batch.id}/failures`" download><Icon name="download" />下载失败文件</a>
                 <button class="btn" type="button" @click="reset(false)">继续导入</button>
             </div>
         </div>
@@ -97,15 +98,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onBeforeUnmount, ref } from 'vue';
+import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import PageHead from '@/components/ui/PageHead.vue';
 import Icon from '@/components/ui/Icon.vue';
 import Notice from '@/components/ui/Notice.vue';
 import Pill from '@/components/ui/Pill.vue';
 import MiniKpis, { type KpiItem } from '@/components/ui/MiniKpis.vue';
 import TablePager from '@/components/ui/TablePager.vue';
+import QueueNotice from '@/components/QueueNotice.vue';
 import http, { errorText } from '@/api/http';
 import { toast } from '@/composables/toast';
+import { confirmDialog } from '@/composables/confirm';
 import type { ImportBatch, ImportRowItem } from '@/types';
 
 /**
@@ -113,8 +117,8 @@ import type { ImportBatch, ImportRowItem } from '@/types';
  * - 预览：统计卡片（新增、更新、无变化、失败，可以点了只看这一类），逐行结果表（失败的行排在前面）；
  * - 确认时后端按当时的库重新校验，和预览不同就不入库、刷新预览并黄色提示，再点确认才入库（v1.10）；
  * - 备注以「示例：」开头的模板示例行，后端跳过，顶部提示跳过了几行（知识库 03 #62）；
- * - 「重新选择文件」放弃这次上传（后端记操作日志）；完成后可以下载失败文件。
- * 大文件在后台处理：页面每 1.5 秒查一次进度。
+ * - 「重新选择文件」放弃这次上传（后端记操作日志）：本页刚上传的不弹窗，从导入记录打开的先确认（v1.13 3.5）；完成后可以下载失败文件。
+ * 大文件在后台处理：页面每 1.5 秒查一次进度。从导入记录「打开预览，继续确认」进来时带 ?batch=批次 ID，直接到校验预览。
  */
 const RULES: [string, string, string][] = [
     ['file', '商品清单导入模板.xlsx', '24 列；公司SKU 必填；含填写说明页和下拉选项'],
@@ -144,6 +148,10 @@ const busy = ref(false);
 const dragging = ref(false);
 const error = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
+/** 是不是本页刚上传的批次（「重新选择文件」放弃时不弹窗）。 */
+const fresh = ref(false);
+const route = useRoute();
+const router = useRouter();
 
 /** 预览表格：当前页的行、总数、页码、按状态筛选、是否正在加载。 */
 const rows = ref<ImportRowItem[]>([]);
@@ -199,6 +207,7 @@ async function upload(file: File) {
         body.append('kind', 'products');
         body.append('file', file);
         const { data } = await http.post<ImportBatch>('/imports', body);
+        fresh.value = true;
         show(data);
     } catch (e) {
         error.value = errorText(e);
@@ -268,9 +277,19 @@ async function commit() {
     }
 }
 
-/** 回到第 1 步。discard = true（预览页「重新选择文件」）时先放弃这次上传，后端删文件并记操作日志（3.5）。 */
+/**
+ * 回到第 1 步。discard = true（预览页「重新选择文件」）时先放弃这次上传，后端删文件并记操作日志（3.5）；
+ * 从导入记录打开的批次先弹窗确认，本页刚上传的不弹窗。
+ */
 async function reset(discard: boolean) {
     if (discard && batch.value && batch.value.status !== 'committed') {
+        const b = batch.value;
+        if (!fresh.value && !(await confirmDialog({
+            eyebrow: 'DISCARD', title: '放弃这次上传？', sub: `${b.batch_no} · ${b.original_name}`,
+            message: '会删掉批次和上传的文件，不能恢复；放弃后同一个文件可以重新上传', noticeType: 'warn', okText: '放弃这次上传', danger: true,
+        }))) {
+            return;
+        }
         try {
             await http.delete(`/imports/${batch.value.id}`);
         } catch (e) {
@@ -280,10 +299,24 @@ async function reset(discard: boolean) {
     }
     clearTimeout(timer);
     batch.value = null;
+    fresh.value = false;
     rows.value = [];
     error.value = '';
     step.value = 1;
+    if (route.query.batch) router.replace({ query: {} });
 }
+
+/** 从导入记录「打开预览，继续确认」进来（?batch=ID）：取这个批次，直接到校验预览。 */
+onMounted(async () => {
+    const id = Number(route.query.batch);
+    if (!id) return;
+    try {
+        const { data } = await http.get<ImportBatch>(`/imports/${id}`);
+        show(data);
+    } catch (e) {
+        error.value = errorText(e);
+    }
+});
 
 onBeforeUnmount(() => clearTimeout(timer));
 </script>
