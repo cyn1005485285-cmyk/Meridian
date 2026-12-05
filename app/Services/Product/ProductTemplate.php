@@ -6,6 +6,7 @@ use App\Models\Product;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Entity\SheetView;
 use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Validation\Rules\ListValidationRule;
 use OpenSpout\Writer\XLSX\Writer;
@@ -88,7 +89,17 @@ final class ProductTemplate
         return array_values(array_map(fn ($f) => $f[0], ProductRules::FIELDS));
     }
 
-    /** 把模板写到指定的本地文件（要写完再改文件里的列格式，所以不能直接写到 php://output）。 */
+    /** 「商品清单」页各列的列宽，和产品的模板一致（A～X 共 24 列）。 */
+    private const WIDTHS = [18, 16, 14, 10, 12, 9, 8, 10, 12, 11, 11, 10, 9, 10, 10, 9, 10, 10, 10, 9, 9, 10, 11, 20];
+
+    /** 示例行和整列的格式：公司SKU、所属主SKU 是文本（@），上架日期（第 9 列）是 yyyy-mm-dd。 */
+    private const DATE_COL = 8;
+
+    /**
+     * 把模板写到指定的本地文件（要写完再改文件里的列格式，所以不能直接写到 php://output）。
+     * 格式和产品的模板一致：冻结在 B2；表头加粗、浅灰底，必填的公司SKU 是红字浅红底；示例行灰色斜体；
+     * 「填写说明」页表头加粗、浅灰底。
+     */
     public static function write(string $path): void
     {
         $fields = array_keys(ProductRules::FIELDS);
@@ -97,22 +108,26 @@ final class ProductTemplate
             $col = (int) array_search($field, $fields, true);
             $options->addValidation($col, 2, $col, self::ROWS, new ListValidationRule($values));
         }
-        // 列宽的列号从 1 开始：公司SKU、所属主SKU 宽一些
-        $options->setColumnWidth(16, 1, 2);
-        $options->setColumnWidthForRange(12, 3, count($fields));
 
         $writer = new Writer($options);
         $writer->openToFile($path);
-        $writer->getCurrentSheet()->setName('商品清单');
+        $sheet = $writer->getCurrentSheet();
+        $sheet->setName('商品清单');
+        $sheet->setSheetView(new SheetView(freezeRow: 2, freezeColumn: 'B'));
+        foreach (self::WIDTHS as $i => $w) {
+            $sheet->setColumnWidth($w, $i + 1); // 列号从 1 开始
+        }
 
-        $bold = new Style(fontBold: true);
-        $example = new Style(fontItalic: true, fontColor: '808080');
-        $exampleText = new Style(fontItalic: true, fontColor: '808080', format: '@');
-        $writer->addRow(self::row(self::headers(), $bold));
+        $required = new Style(fontBold: true, fontColor: 'C45656', backgroundColor: 'FDE2E2');
+        $head = new Style(fontBold: true, fontColor: '303133', backgroundColor: 'F5F7FA');
+        $writer->addRow(new Row(array_map(fn ($h, $i) => Cell::fromValue($h, $i === 0 ? $required : $head), self::headers(), array_keys(self::headers()))));
+        $example = new Style(fontItalic: true, fontColor: '909399');
+        $exampleText = $example->withFormat('@');
+        $exampleDate = $example->withFormat('yyyy-mm-dd');
         foreach (self::EXAMPLES as $values) {
             $cells = [];
             foreach ($values as $i => $v) {
-                $cells[] = Cell::fromValue($v, $i < 2 ? $exampleText : $example);
+                $cells[] = Cell::fromValue($v, $i < 2 ? $exampleText : ($i === self::DATE_COL ? $exampleDate : $example));
             }
             $writer->addRow(new Row($cells));
         }
@@ -122,24 +137,25 @@ final class ProductTemplate
         $guide->setColumnWidth(16, 1);
         $guide->setColumnWidth(8, 2);
         $guide->setColumnWidth(90, 3);
-        $writer->addRow(self::row(['列名', '必填', '说明'], $bold));
+        $writer->addRow(self::row(['列名', '必填', '说明'], new Style(fontBold: true, backgroundColor: 'F5F7FA')));
         foreach (self::GUIDE as $line) {
             $writer->addRow(Row::fromValues($line));
         }
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(self::row(['导入规则'], $bold));
+        $writer->addRow(Row::fromValues(['导入规则']));
         foreach (self::RULES as $line) {
             $writer->addRow(Row::fromValues([$line]));
         }
         $writer->close();
-        self::textColumns($path);
+        self::columnFormats($path);
     }
 
     /**
-     * 把「商品清单」页的公司SKU、所属主SKU 两列整列设成文本格式，手打 00123 不会丢掉前导零。
-     * OpenSpout 不写空行、也不能设整列格式，所以写完后直接改文件：加一个文本格式（numFmtId 49 即「@」），挂到 A、B 两列的列设置上。
+     * 给「商品清单」页设整列格式：公司SKU、所属主SKU 两列是文本（手打 00123 不会丢掉前导零），上架日期列是 yyyy-mm-dd。
+     * OpenSpout 不写空行、也不能设整列格式，所以写完后直接改文件：在样式表里加两个格式（文本 numFmtId 49 即「@」；
+     * 日期用示例行已经登记过的 yyyy-mm-dd），再重写列设置，把列宽和这两个格式写进去。
      */
-    private static function textColumns(string $path): void
+    private static function columnFormats(string $path): void
     {
         $zip = new ZipArchive;
         if ($zip->open($path) !== true) {
@@ -147,11 +163,17 @@ final class ProductTemplate
         }
         $styles = (string) $zip->getFromName('xl/styles.xml');
         $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
-        if (preg_match('/<cellXfs count="(\d+)">/', $styles, $m)) {
-            $idx = (int) $m[1];
-            $styles = (string) preg_replace('/<cellXfs count="\d+">(.*?)<\/cellXfs>/s',
-                '<cellXfs count="'.($idx + 1).'">$1<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>', $styles, 1);
-            $sheet = (string) preg_replace('/<col min="1" max="2" ([^>]*?)\/>/', '<col min="1" max="2" $1 style="'.$idx.'"/>', $sheet, 1);
+        if (preg_match('/<cellXfs count="(\d+)">/', $styles, $m) && preg_match('/<numFmt numFmtId="(\d+)" formatCode="yyyy-mm-dd"\s*\/>/', $styles, $d)) {
+            [$text, $date] = [(int) $m[1], (int) $m[1] + 1];
+            $styles = (string) preg_replace('/<cellXfs count="\d+">(.*?)<\/cellXfs>/s', '<cellXfs count="'.($text + 2).'">$1'
+                .'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+                .'<xf numFmtId="'.$d[1].'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>', $styles, 1);
+            $cols = '';
+            foreach (self::WIDTHS as $i => $w) {
+                $style = $i < 2 ? " style=\"{$text}\"" : ($i === self::DATE_COL ? " style=\"{$date}\"" : '');
+                $cols .= '<col min="'.($i + 1).'" max="'.($i + 1).'" width="'.$w.'" customWidth="1"'.$style.'/>';
+            }
+            $sheet = (string) preg_replace('/<cols>.*?<\/cols>/s', '<cols>'.$cols.'</cols>', $sheet, 1);
             $zip->addFromString('xl/styles.xml', $styles);
             $zip->addFromString('xl/worksheets/sheet1.xml', $sheet);
         }

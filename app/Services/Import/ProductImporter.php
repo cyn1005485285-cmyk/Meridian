@@ -198,8 +198,9 @@ class ProductImporter
 
     /**
      * 判断每一行是新增、更新、无变化还是失败。
-     * 关系（所属主 SKU、组装分件）按「库里现有的 + 本文件里没失败的行」这个最终状态检查；
-     * 一行失败后它对最终状态的改动要拿掉，可能连带别的行失败，所以反复检查直到没有新的失败行。
+     * 关系（所属主 SKU、组装分件）按「库里现有的 + 本文件里没失败的行」这个最终状态检查。
+     * 一行因关系失败后，它对最终状态的改动要拿掉：可能连带别的行失败，也可能让原来因它失败的行又能通过
+     * （如 QL 改所属主失败，库里的 QL 仍是主 SKU，指向 QL 的行就能入库），所以一轮轮重新检查，直到失败的行不再变化。
      *
      * @param  array<int, array<string, mixed>>  $rows
      * @param  Collection<string, Product>  $existing  库里现有的商品，键是大写 SKU
@@ -212,54 +213,34 @@ class ProductImporter
                 $fileRow[mb_strtoupper($r['sku'])] ??= $i;
             }
         }
-        do {
-            // 最终状态：库里现有的商品，叠加本文件里还没失败的行（所属主 SKU 留空的更新行保留原来的所属主 SKU）
-            $state = [];
-            foreach ($existing as $key => $p) {
-                $state[$key] = ['sku' => $p->sku, 'main_sku' => $p->main_sku];
-            }
-            foreach ($rows as $r) {
-                if ($r['status'] === 'fail') {
-                    continue;
-                }
-                $key = mb_strtoupper($r['sku']);
-                $main = Product::parseSetPart($r['sku']) ? null : ($r['main_input'] ?? ($state[$key]['main_sku'] ?? null));
-                $state[$key] = ['sku' => $existing->get($key)->sku ?? $r['sku'], 'main_sku' => $main];
-            }
-            // 分件的所属主 SKU 跟着整套走（v1.11）：整套是主 SKU 就是整套，整套是其他用名就取整套的所属主 SKU
-            foreach ($state as $key => $st) {
-                $part = Product::parseSetPart($st['sku']);
-                if ($part && isset($state[mb_strtoupper($part[0])])) {
-                    $state[$key]['main_sku'] = ProductRules::partMain($state[mb_strtoupper($part[0])]);
-                }
-            }
-            // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12，知识库 03 #61）
-            $children = [];
-            foreach ($state as $s) {
-                if ($s['main_sku'] !== null && ! Product::parseSetPart($s['sku'])) {
-                    $children[mb_strtoupper($s['main_sku'])] = true;
-                }
-            }
-            $find = fn (string $sku) => $state[mb_strtoupper($sku)] ?? null;
-            $hasChildren = fn (string $sku) => isset($children[mb_strtoupper($sku)]);
-
-            $newFailures = false;
+        $failed = []; // 因关系失败的行：下标 => [出错字段, 说明]
+        for ($round = 0; $round < 30; $round++) {
+            [$find, $hasChildren] = $this->finalState($rows, $existing, $failed);
+            $now = [];
             foreach ($rows as $i => $r) {
                 if ($r['status'] === 'fail') {
-                    continue;
+                    continue; // 格式不对、缺 SKU、同一 SKU 多行：本身就失败，不参与关系检查
                 }
                 $old = $existing->get(mb_strtoupper($r['sku']));
                 $main = $r['main_input'] ?? ($old && ! Product::parseSetPart($r['sku']) ? $old->main_sku : null);
                 [$rel, $field, $err] = ProductRules::relations($r['sku'], $main, $find, $hasChildren);
                 if ($err) {
-                    $this->fail($rows[$i], (string) $field, $this->failedInFile($err, $rows, $fileRow) ?? $err);
-                    $newFailures = true;
-
-                    continue;
+                    $now[$i] = [(string) $field, $err];
+                } else {
+                    $rows[$i]['relations'] = $rel;
                 }
-                $rows[$i]['relations'] = $rel;
             }
-        } while ($newFailures);
+            // 前 10 轮按本轮结果重新定失败的行；万一来回变，之后只加不减，保证能停下
+            $next = $round < 10 ? $now : $failed + $now;
+            $stable = array_keys($next) == array_keys($failed);
+            $failed = $next;
+            if ($stable) {
+                break;
+            }
+        }
+        foreach ($failed as $i => [$field, $err]) {
+            $this->fail($rows[$i], $field, $this->failedInFile($err, $rows, $fileRow, $failed) ?? $err);
+        }
 
         // 库里已有的分件，按整套 SKU 分组：整套改了所属主 SKU 时，预览里写出跟着改的分件
         $parts = [];
@@ -338,17 +319,61 @@ class ProductImporter
      *
      * @param  array<int, array<string, mixed>>  $rows
      * @param  array<string, int>  $fileRow
+     * @param  array<int, mixed>  $failed  因关系失败的行（下标为键）
      */
-    private function failedInFile(string $err, array $rows, array $fileRow): ?string
+    private function failedInFile(string $err, array $rows, array $fileRow, array $failed): ?string
     {
         if (preg_match('/(所属主 SKU|整套 SKU)「([^」]+)」未建档/u', $err, $m) && isset($fileRow[mb_strtoupper($m[2])])) {
-            $r = $rows[$fileRow[mb_strtoupper($m[2])]];
-            if ($r['status'] === 'fail') {
-                return "{$m[1]} 那一行（第 {$r['row']} 行）失败了";
+            $j = $fileRow[mb_strtoupper($m[2])];
+            if ($rows[$j]['status'] === 'fail' || isset($failed[$j])) {
+                return "{$m[1]} 那一行（第 {$rows[$j]['row']} 行）失败了";
             }
         }
 
         return null;
+    }
+
+    /**
+     * 按「库里现有的商品 + 本文件里没失败的行」算出最终状态，返回两个查询函数：
+     * find(SKU) 查最终状态（不区分大小写），hasChildren(SKU) 看下面是否挂着其他用名。
+     * 所属主 SKU 留空的更新行保留原来的所属主 SKU；分件的所属主 SKU 跟着整套走（v1.11）；「不能两层」只看其他用名、分件不算（v1.12）。
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  Collection<string, Product>  $existing
+     * @param  array<int, mixed>  $failed  因关系失败的行（下标为键），它们的改动不算进最终状态
+     * @return array{0: callable(string): (array{sku: string, main_sku: string|null}|null), 1: callable(string): bool}
+     */
+    private function finalState(array $rows, Collection $existing, array $failed): array
+    {
+        $state = [];
+        foreach ($existing as $key => $p) {
+            $state[$key] = ['sku' => $p->sku, 'main_sku' => $p->main_sku];
+        }
+        foreach ($rows as $i => $r) {
+            if ($r['status'] === 'fail' || isset($failed[$i])) {
+                continue;
+            }
+            $key = mb_strtoupper($r['sku']);
+            $main = Product::parseSetPart($r['sku']) ? null : ($r['main_input'] ?? ($state[$key]['main_sku'] ?? null));
+            $state[$key] = ['sku' => $existing->get($key)->sku ?? $r['sku'], 'main_sku' => $main];
+        }
+        foreach ($state as $key => $st) {
+            $part = Product::parseSetPart($st['sku']);
+            if ($part && isset($state[mb_strtoupper($part[0])])) {
+                $state[$key]['main_sku'] = ProductRules::partMain($state[mb_strtoupper($part[0])]);
+            }
+        }
+        $children = [];
+        foreach ($state as $st) {
+            if ($st['main_sku'] !== null && ! Product::parseSetPart($st['sku'])) {
+                $children[mb_strtoupper($st['main_sku'])] = true;
+            }
+        }
+
+        return [
+            fn (string $sku) => $state[mb_strtoupper($sku)] ?? null,
+            fn (string $sku) => isset($children[mb_strtoupper($sku)]),
+        ];
     }
 
     /**

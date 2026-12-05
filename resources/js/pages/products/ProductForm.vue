@@ -11,8 +11,8 @@
                 </div>
                 <div class="field">
                     <label for="pf-main">所属主 SKU</label>
-                    <input id="pf-main" v-model="form.main_sku" class="input" placeholder="为空表示自己是主 SKU">
-                    <small>必须是已建档的主 SKU，不能指向其他用名</small>
+                    <input id="pf-main" v-model="form.main_sku" class="input" :disabled="isPart" :placeholder="isPart ? '保存后由系统推出' : '为空表示自己是主 SKU'">
+                    <small>{{ isPart ? '组装分件的所属主 SKU 由系统按整套 SKU 推出，不用填' : '必须是已建档的主 SKU，不能指向其他用名' }}</small>
                 </div>
             </div>
 
@@ -104,6 +104,12 @@ const FIELDS = ['sku', 'main_sku', 'spu', 'style', 'type', 'size_in', 'grade', '
 type Field = typeof FIELDS[number];
 const form = reactive(Object.fromEntries(FIELDS.map((f) => [f, f === 'status' ? '在售' : ''])) as Record<Field, string>);
 
+/**
+ * 公司 SKU 是不是组装分件写法（整套SKU-序号OF总件数）：分件的所属主 SKU 由系统按整套推出（需求说明 v1.12 3.1），
+ * 这时「所属主 SKU」框只读、保存时不提交。
+ */
+const isPart = computed(() => /^(.+)-(\d+)OF(\d+)$/i.test(form.sku.trim()));
+
 /** 编辑时商品资料是否已取到、保存出错的提示、是否正在保存。 */
 const loaded = ref(false);
 const error = ref('');
@@ -139,6 +145,7 @@ async function save() {
     const body: Record<string, string> = {};
     for (const f of FIELDS) {
         if (props.id && f === 'sku') continue;
+        if (isPart.value && f === 'main_sku') continue;
         if (!canPrice.value && (f === 'purchase_price' || f === 'price_currency')) continue;
         body[f] = form[f].trim();
     }

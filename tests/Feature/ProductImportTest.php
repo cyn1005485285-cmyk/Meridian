@@ -6,7 +6,11 @@ use App\Models\Product;
 use App\Services\Product\ProductTemplate;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Testing\TestResponse;
+use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Reader\XLSX\Reader;
+use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\XlsxFixture;
 use Tests\TestCase;
 
@@ -252,6 +256,40 @@ class ProductImportTest extends TestCase
         $this->assertSame('new', $r['5:90080-BK-A'][0]);
         $this->assertSame(['fail', '整套 SKU 那一行（第 6 行）失败了'], $r['7:90083-BK-1OF2']);
         $this->assertSame(['update', '所属主SKU 空 → 90080-BK；分件跟着改：90081-BK-1OF2 的所属主 SKU 改为 90080-BK'], $r['8:90081-BK']);
+    }
+
+    /**
+     * 一行改所属主 SKU 失败时，它的改动不算：库里的 SKU 仍是主 SKU，指向它的行照常新增（测试 25f083e 问题 2）。
+     */
+    public function test_failed_change_does_not_drag_other_rows(): void
+    {
+        $this->actingAs($this->makeUser());
+        Product::query()->create(['sku' => '90090-BK', 'status' => '在售']);
+        $r = $this->results($this->upload([
+            $this->row(['公司SKU' => '90090-BK', '所属主SKU' => '90090-NOPE']),
+            $this->row(['公司SKU' => '90090-BK-A', '所属主SKU' => '90090-BK']),
+        ])->json('id'));
+        $this->assertSame(['fail', '所属主 SKU「90090-NOPE」未建档'], $r['2:90090-BK']);
+        $this->assertSame(['new', '新增'], $r['3:90090-BK-A']);
+    }
+
+    /**
+     * 日期格式（yyyy-mm-dd）的格子里手打 20250618，Excel 存成超出日期范围的数字（显示 ####），也按 8 位年月日认（3.4，测试 25f083e 问题 3）。
+     */
+    public function test_eight_digit_number_in_date_formatted_cell(): void
+    {
+        $this->actingAs($this->makeUser());
+        $path = tempnam(sys_get_temp_dir(), 'mx').'.xlsx';
+        $writer = new Writer;
+        $writer->openToFile($path);
+        $writer->addRow(Row::fromValues($this->header()));
+        $cells = array_map(fn ($v) => Cell::fromValue($v), $this->row(['公司SKU' => '90095-BK']));
+        $cells[8] = Cell::fromValue(20250618, new Style(format: 'yyyy-mm-dd'));
+        $writer->addRow(new Row($cells));
+        $writer->close();
+        $res = $this->postJson('/api/imports', ['kind' => 'products', 'file' => new UploadedFile($path, '商品清单.xlsx', null, null, true)])->assertCreated();
+        $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk()->assertJsonPath('status', 'committed');
+        $this->assertSame('2025-06-18', Product::query()->where('sku', '90095-BK')->first()->launch_date->format('Y-m-d'));
     }
 
     /** 验收 1：下载的模板能直接填写导入。示例行没删时：主 SKU、其他用名新增，组装分件因整套 SKU 没建档失败。 */
