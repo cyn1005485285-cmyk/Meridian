@@ -52,7 +52,7 @@
                     <Notice v-if="batch.error" type="bad">{{ batch.error }}</Notice>
                     <Notice>{{ fileText }}</Notice>
                     <Notice v-if="ignored.length" type="warn">你只有部分仓库的权限：{{ ignored.join('、') }} 这几列没有权限，已忽略，只覆盖你有权限的仓库列。</Notice>
-                    <Notice v-if="missingWh.length" type="warn">文件里没有这些仓库列：{{ missingWh.join('、') }}。</Notice>
+                    <Notice v-if="missingWh.length" type="warn">文件里没有这些仓库列：{{ missingWh.join('、') }}，这些仓库保留原值</Notice>
                 </template>
             </div>
         </div>
@@ -212,14 +212,14 @@ const ignored = computed(() => (summary.value.ignored_warehouses ?? []) as strin
 const missingWh = computed(() => (summary.value.missing_warehouses ?? []) as string[]);
 const missingSkus = computed(() => ((summary.value.missing_skus ?? []) as { value: string }[]).map((m) => m.value));
 
-/** 提示条：文件、主表和表头行、跳过的页、表尾合计行、只取可售列。 */
+/** 提示条：文件、主表和表头行、跳过的页（列出页名，知识库 03 #64）、表尾合计行、只取可售列。 */
 const fileText = computed(() => {
     const b = batch.value;
     if (!b) return '';
     const skipped = (summary.value.skipped_sheets ?? []) as { name: string }[];
     const footer = summary.value.footer as { row: number } | null;
     return `文件：${b.original_name}（${fileSize(b.file_size)}）。主表「${summary.value.sheet ?? ''}」（第 ${summary.value.header_row ?? 1} 行是表头）`
-        + `${skipped.length ? `，其他 ${skipped.length} 页跳过` : ''}；${footer ? `表尾合计行（第 ${footer.row} 行）只用于核对` : '没有表尾合计行'}。`
+        + `${skipped.length ? `，其他 ${skipped.length} 页跳过（${skipped.map((x) => x.name).join('、')}）` : ''}；${footer ? `表尾合计行（第 ${footer.row} 行）只用于核对` : '没有表尾合计行'}。`
         + '只取各仓可售数，在途等其他列忽略。';
 });
 

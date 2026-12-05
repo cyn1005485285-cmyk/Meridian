@@ -19,7 +19,9 @@ use OpenSpout\Writer\XLSX\Writer;
 
 /**
  * 可用库存表导入（需求说明 v1.14 3.3，D-库存覆盖、D-库存校验、K-合计、K-未建档）：
- * - 找主表：前 10 行内有「sku」列、且至少 3 列是已登记的仓库表头写法的页，取第一个可见的（12.1 可用库存是「1」页）；
+ * - 找主表：前 10 行里有一行（表头行）同时有「sku」列和至少 3 个已登记的仓库写法；只在没有隐藏的页里找（深度隐藏也算隐藏），
+ *   按页签顺序取第一页，其他页跳过（12.1、11.30 可用库存里隐藏的「库龄及仓租情况」等页也符合条件，但不是主表，知识库 03 #64）；
+ * - 文件里缺某个仓库的整列：已有 SKU 在这个仓库保留原值，新增 SKU 记 0（知识库 03 #64）；
  * - 只取 11 个仓库的可售列（每个仓库取表头里第一次出现的那一列），原始sku、在途、采购单价等其他列一律忽略；
  * - SKU 为空但有数字的行是表尾合计行，跳过，只用它的「海外仓合计」「总库存合计」和系统相加的数对照；
  * - 行状态：失败（SKU 未建档；同一文件里同一个 SKU 出现多行，几行都失败；有权限的仓库格是非数字、负数、小数或公式出错）、
@@ -219,23 +221,27 @@ class InventoryImporter
         $qty = [];
         foreach ($layout['columns'] as $col => $w) {
             $raw = $r['values'][$col] ?? null;
-            $label = $w->name.'（'.HeaderMatcher::colLetter($col).' 列）';
-            // 没权限的仓库列忽略，不校验；有权限的才判非数字、负数、小数（D-库存校验）
-            if ($raw instanceof CellError) {
-                if (isset($allowed[$w->id])) {
-                    return ['data' => ['raw' => $raw->raw]] + $fail($w->name, "{$label}是公式错误值：{$raw->raw}");
-                }
-                $qty[$w->id] = 0;
+            // 说明格式（知识库 03 #64）：「F 列 商仓美西：「12.5」不是整数」
+            $label = HeaderMatcher::colLetter($col).' 列 '.$w->name;
+            // 只校验要取的列，也就是有权限的仓库可售列；没权限的仓库列不覆盖、不校验，里面有错误值也不影响这一行（知识库 03 #64）。
+            // 它的数照常读出来，只用于行内合计和「无权限的仓库列已忽略」的提示；认不出的按 0
+            if (! isset($allowed[$w->id])) {
+                [$n, $bad] = $raw instanceof CellError ? [null, true] : Normalize::number($raw);
+                $qty[$w->id] = $bad || $n === null ? 0 : (int) $n;
 
                 continue;
+            }
+            // 公式错误值（#N/A、#REF! 等）按非数字判失败，不能悄悄当 0（D-库存校验，知识库 03 #64）
+            if ($raw instanceof CellError) {
+                return ['data' => ['raw' => $raw->raw]] + $fail($w->name, "{$label}：「{$raw->raw}」不是数字");
             }
             [$n, $bad] = Normalize::number($raw);
             $text = Normalize::text($raw);
             $problem = $bad ? '不是数字' : ($n !== null && $n < 0 ? '是负数' : ($n !== null && (float) $n !== floor((float) $n) ? '不是整数' : null));
-            if ($problem !== null && isset($allowed[$w->id])) {
-                return ['data' => ['raw' => $text]] + $fail($w->name, "{$label}{$problem}：{$text}");
+            if ($problem !== null) {
+                return ['data' => ['raw' => $text]] + $fail($w->name, "{$label}：「{$text}」{$problem}");
             }
-            $qty[$w->id] = $problem === null ? (int) ($n ?? 0) : 0;
+            $qty[$w->id] = (int) ($n ?? 0);
         }
 
         $isNew = ! isset($known[$p->sku]);
@@ -276,10 +282,12 @@ class InventoryImporter
             if ($layout[$key] === null) {
                 continue;
             }
-            [$fv] = Normalize::number($r['values'][$layout[$key]] ?? null);
-            if ($fv !== null && (int) round((float) $fv) !== $sum) {
+            // 合计列是错误值或认不出的数，也按「和系统相加不一致」只提示（知识库 03 #64）；空着不提示
+            $cell = $r['values'][$layout[$key]] ?? null;
+            [$fv, $bad] = $cell instanceof CellError ? [null, true] : Normalize::number($cell);
+            if ($bad || ($fv !== null && (int) round((float) $fv) !== $sum)) {
                 $mismatch = true;
-                $notes[] = "表里{$name} ".Normalize::text($fv)."，系统相加 {$sum}";
+                $notes[] = "表里{$name} ".Normalize::text($cell)."，系统相加 {$sum}";
             }
         }
 
@@ -321,7 +329,7 @@ class InventoryImporter
         }
         $batch->forceFill(['sheets' => $sheets]);
         if (! $layout) {
-            throw new ImportProblem('没有找到可用库存表的主表：前 10 行里要有「sku」列和至少 3 个已登记的仓库列（如 大健云美西、一诺美西）');
+            throw new ImportProblem('找不到库存主表（隐藏的页不算）：前 10 行里要有一行同时有「sku」列和至少 3 个已登记的仓库列（如 大健云美西、一诺美西）');
         }
         $inFile = array_map(fn ($w) => $w->id, $layout['columns']);
         $layout['missing'] = $warehouses->filter(fn ($w) => ! in_array($w->id, $inFile, true))->pluck('name')->values()->all();

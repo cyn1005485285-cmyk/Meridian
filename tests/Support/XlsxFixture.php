@@ -17,9 +17,12 @@ final class XlsxFixture
     /**
      * 按「工作表名 => 行」在临时目录生成一个 xlsx，包装成上传文件给接口测试用。
      *
+     * 行里可以直接放 OpenSpout 的 Cell（如 new Cell\ErrorCell('#N/A') 模拟公式错误值）；$hidden 里的工作表设为隐藏。
+     *
      * @param  array<string, array<int, array<int, mixed>>>  $sheets  工作表名 => 行（第一行是表头）
+     * @param  array<int, string>  $hidden  要隐藏的工作表名
      */
-    public static function upload(array $sheets, string $filename = 'fixture.xlsx'): UploadedFile
+    public static function upload(array $sheets, string $filename = 'fixture.xlsx', array $hidden = []): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'mx').'.xlsx';
         $writer = new Writer;
@@ -29,11 +32,11 @@ final class XlsxFixture
             if (! $first) {
                 $writer->addNewSheetAndMakeItCurrent();
             }
-            $writer->getCurrentSheet()->setName($name);
+            $writer->getCurrentSheet()->setName($name)->setIsVisible(! in_array($name, $hidden, true));
             foreach ($rows as $row) {
                 // 日期值写成带日期格式的单元格，和 Excel 里的日期单元格一样（读回来是日期对象）
-                $writer->addRow(new Row(array_map(fn ($v) => $v instanceof DateTimeInterface
-                    ? Cell::fromValue($v, new Style(format: 'yyyy-mm-dd')) : Cell::fromValue($v), array_values($row))));
+                $writer->addRow(new Row(array_map(fn ($v) => $v instanceof Cell ? $v : ($v instanceof DateTimeInterface
+                    ? Cell::fromValue($v, new Style(format: 'yyyy-mm-dd')) : Cell::fromValue($v)), array_values($row))));
             }
             $first = false;
         }

@@ -10,6 +10,7 @@ use App\Models\Warehouse;
 use App\Services\Import\SpreadsheetReader;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Testing\TestResponse;
+use OpenSpout\Common\Entity\Cell\ErrorCell;
 use Tests\Support\XlsxFixture;
 use Tests\TestCase;
 
@@ -190,9 +191,9 @@ class InventoryImportTest extends TestCase
         $this->assertSame('公司 SKU「NOT-BUILT」未建档，请先在商品清单建档后重新上传', $msgs[3]);
         $this->assertSame('同一文件里 INV-D 出现两行（第 4 行和第 6 行），两行都失败', $msgs[4]);
         $this->assertSame('同一文件里 INV-d 出现两行（第 4 行和第 6 行），两行都失败', $msgs[6]);
-        $this->assertSame('商仓美西（F 列）不是整数：12.5', $msgs[5]);
-        $this->assertSame('CG（M 列）是负数：-1', $msgs[7]);
-        $this->assertSame('mayson（I 列）不是数字：十', $msgs[8]);
+        $this->assertSame('F 列 商仓美西：「12.5」不是整数', $msgs[5]);
+        $this->assertSame('M 列 CG：「-1」是负数', $msgs[7]);
+        $this->assertSame('I 列 mayson：「十」不是数字', $msgs[8]);
 
         $id = $res->json('id');
         $this->postJson("/api/imports/{$id}/commit")->assertOk()->assertJsonPath('status', 'committed');
@@ -206,7 +207,7 @@ class InventoryImportTest extends TestCase
         $this->assertSame([1, 2, 3, 4, 5, 6, 7], $read->keys()->all(), '表头在原来的第 1 行，6 个失败行接在后面（同发货表）');
         $this->assertSame('失败原因', $read[1]['values'][17]);
         $this->assertSame('NOT-BUILT', $read[2]['values'][1]);
-        $this->assertSame('失败：商仓美西（F 列）不是整数：12.5', $read[4]['values'][17]);
+        $this->assertSame('失败：F 列 商仓美西：「12.5」不是整数', $read[4]['values'][17]);
     }
 
     /**
@@ -288,6 +289,52 @@ class InventoryImportTest extends TestCase
         $bad = $this->postJson('/api/imports', ['kind' => 'inventory', 'file' => XlsxFixture::upload(['1' => [['sku', '大健云美西', '一诺美西'], ['INV-A', 1, 2]]], 'bad.xlsx')]);
         $bad->assertCreated()->assertJsonPath('status', 'failed');
         $this->assertStringContainsString('至少 3 个已登记的仓库列', $bad->json('error'));
+    }
+
+    /**
+     * 知识库 03 #64：只在没有隐藏的页里找主表（隐藏页符合条件也不取），按页签顺序取第一页，其他页跳过并列出页名；
+     * 没有符合的可见页时解析失败「找不到库存主表（隐藏的页不算）」。
+     */
+    public function test_hidden_sheets_are_never_the_main_sheet(): void
+    {
+        $this->makeProducts(['INV-A']);
+        $this->actingAs($this->makeUser());
+        $hiddenMain = $this->sheet([$this->line('INV-A', ['CG' => 99])]);
+        $res = $this->postJson('/api/imports', ['kind' => 'inventory', 'file' => XlsxFixture::upload([
+            '库龄' => $hiddenMain, '1' => $this->sheet([$this->line('INV-A', ['CG' => 1])]), '2' => $this->sheet([$this->line('INV-A', ['CG' => 2])]),
+        ], 'h.xlsx', ['库龄'])])->assertCreated();
+        $this->assertSame('1', $res->json('summary.sheet'));
+        $this->assertSame([['name' => '库龄', 'reason' => '隐藏页'], ['name' => '2', 'reason' => '已经取了前面的主表']], $res->json('summary.skipped_sheets'));
+
+        $only = $this->postJson('/api/imports', ['kind' => 'inventory', 'file' => XlsxFixture::upload(['库龄' => $hiddenMain, '说明' => [['说明']]], 'h2.xlsx', ['库龄'])]);
+        $only->assertCreated()->assertJsonPath('status', 'failed');
+        $this->assertStringStartsWith('找不到库存主表（隐藏的页不算）', $only->json('error'));
+    }
+
+    /**
+     * 知识库 03 #64：公式错误值只在要取的列（有权限的仓库可售列）里判失败，说明「X 列 仓库名：「#N/A」不是数字」；
+     * 没权限的仓库列、在途列里的错误值不影响这一行；合计列是错误值按「和系统相加不一致」只提示；SKU 格是错误值按未建档失败。
+     */
+    public function test_formula_error_values(): void
+    {
+        $this->makeProducts(['INV-A', 'INV-B', 'INV-C']);
+        $this->actingAs($this->makeUser(['物流'], null, ['大健云美西', '一诺美西'], 'wl5'));
+        $err = fn () => new ErrorCell('#N/A');
+        $a = $this->line('INV-A', ['大健云美西' => 1]);
+        $a[7] = $err(); // 一诺美西（有权限）
+        $b = $this->line('INV-B', ['大健云美西' => 2]);
+        $b[12] = $err(); // CG（没权限）
+        $b[16] = $err(); // 在途（忽略的列）
+        $b[13] = $err(); // 海外仓合计
+        $c = $this->line($err(), ['大健云美西' => 3]);
+        $res = $this->upload($this->sheet([$a, $b, $c]))->assertCreated();
+        $this->assertEquals(['new' => 1, 'update' => 0, 'same' => 0, 'fail' => 2], $res->json('summary.counts'));
+        $rows = collect($this->getJson('/api/imports/'.$res->json('id').'/rows')->json('data'))->keyBy('row_no');
+        $this->assertSame('H 列 一诺美西：「#N/A」不是数字', $rows[2]['message']);
+        $this->assertSame('#N/A', $rows[2]['data']['raw']);
+        $this->assertSame('new', $rows[3]['status']);
+        $this->assertSame('表里海外仓合计 #N/A，系统相加 2', $rows[3]['message']);
+        $this->assertSame('公司 SKU「#N/A」未建档，请先在商品清单建档后重新上传', $rows[4]['message']);
     }
 
     /**
