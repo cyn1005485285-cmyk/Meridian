@@ -18,7 +18,7 @@ final class OrderRules
 {
     /**
      * 按店铺计单规则算母单号。
-     * last_dash（OS、HD）：取最后一个「-」前面的部分，没有「-」或「-」在开头时用整个单号，如 483815288-1 → 483815288；
+     * last_dash（OS、HD）：取最后一个「-」前面的部分，没有「-」或「-」在开头时用整个单号，如 900100001-1 → 900100001；
      * strip_cx（其他店铺）：去掉末尾的 -C数字（不区分大小写），如 PO-211-0001-C1 → PO-211-0001。
      */
     public static function parentNo(string $orderNo, string $rule): string

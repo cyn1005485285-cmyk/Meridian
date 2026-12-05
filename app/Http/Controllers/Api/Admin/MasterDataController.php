@@ -105,7 +105,7 @@ class MasterDataController extends Controller
         return response()->json($warehouse);
     }
 
-    /** 发货表「仓库」列的写法登记表（v0.1.0 的做法；v1 起不再对照 Sheet2，恢复导入时按 v1.9 调整）。 */
+    /** 发货表「仓库」列的写法登记表（v0.1.0 的做法；v1 起不再对照 Sheet2，恢复导入时按需求说明当前确认版本调整）。 */
     public function shipWarehouses(): JsonResponse
     {
         return response()->json(ShipWarehouseLabel::query()->orderBy('warehouse_name')->orderBy('label')->get());
