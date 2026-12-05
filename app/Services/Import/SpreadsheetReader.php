@@ -53,10 +53,13 @@ class SpreadsheetReader
                     continue;
                 }
                 $count = 0;
+                // 带公式、算出来是错误值的格子 OpenSpout 读成「没有结果」（和空格一样），丢了错误值；
+                // 要错误值时先从这页的 XML 里把 t="e" 的格子找出来（测试 f8cb879 严重问题）
+                $errors = $keepErrors ? $this->errorCells($name) : [];
                 foreach ($sheet->getRowIterator() as $rowNo => $row) {
                     $values = [];
                     foreach ($row->cells as $col => $cell) {
-                        $values[$col] = self::cellValue($cell, $keepErrors);
+                        $values[$col] = isset($errors[$rowNo][$col]) ? new CellError($errors[$rowNo][$col]) : self::cellValue($cell, $keepErrors);
                     }
                     if (! array_filter($values, fn ($v) => $v !== null && $v !== '')) {
                         continue;
@@ -112,27 +115,9 @@ class SpreadsheetReader
             return null;
         }
         try {
-            $wb = $zip->getFromName('xl/workbook.xml');
-            $rels = $zip->getFromName('xl/_rels/workbook.xml.rels');
-            if (! is_string($wb) || ! is_string($rels)) {
+            $files = self::sheetFiles($zip);
+            if ($files === null) {
                 return null;
-            }
-            // 关系 ID → 工作表文件路径
-            $targets = [];
-            preg_match_all('/<Relationship\b[^>]*>/', $rels, $rm);
-            foreach ($rm[0] as $tag) {
-                if (preg_match('/\bId="([^"]+)"/', $tag, $id) && preg_match('/\bTarget="([^"]+)"/', $tag, $tg)) {
-                    $t = $tg[1];
-                    $targets[$id[1]] = str_starts_with($t, '/') ? ltrim($t, '/') : 'xl/'.$t;
-                }
-            }
-            // 工作表名称 → 文件路径
-            $files = [];
-            preg_match_all('/<sheet\b[^>]*>/', $wb, $sm);
-            foreach ($sm[0] as $tag) {
-                if (preg_match('/\bname="([^"]*)"/', $tag, $nm) && preg_match('/\br:id="([^"]+)"/', $tag, $rid)) {
-                    $files[html_entity_decode($nm[1], ENT_QUOTES | ENT_XML1)] = $targets[$rid[1]] ?? null;
-                }
             }
             $total = 0;
             foreach ($names as $name) {
@@ -153,6 +138,114 @@ class SpreadsheetReader
         } finally {
             $zip->close();
         }
+    }
+
+    /**
+     * 工作簿里工作表名称 => 工作表 XML 在压缩包里的路径（读 workbook.xml 和它的关系文件）；读不出来返回 null。
+     *
+     * @return array<string, string|null>|null
+     */
+    private static function sheetFiles(\ZipArchive $zip): ?array
+    {
+        $wb = $zip->getFromName('xl/workbook.xml');
+        $rels = $zip->getFromName('xl/_rels/workbook.xml.rels');
+        if (! is_string($wb) || ! is_string($rels)) {
+            return null;
+        }
+        // 关系 ID → 工作表文件路径
+        $targets = [];
+        preg_match_all('/<Relationship\b[^>]*>/', $rels, $rm);
+        foreach ($rm[0] as $tag) {
+            if (preg_match('/\bId="([^"]+)"/', $tag, $id) && preg_match('/\bTarget="([^"]+)"/', $tag, $tg)) {
+                $t = $tg[1];
+                $targets[$id[1]] = str_starts_with($t, '/') ? ltrim($t, '/') : 'xl/'.$t;
+            }
+        }
+        // 工作表名称 → 文件路径
+        $files = [];
+        preg_match_all('/<sheet\b[^>]*>/', $wb, $sm);
+        foreach ($sm[0] as $tag) {
+            if (preg_match('/\bname="([^"]*)"/', $tag, $nm) && preg_match('/\br:id="([^"]+)"/', $tag, $rid)) {
+                $files[html_entity_decode($nm[1], ENT_QUOTES | ENT_XML1)] = $targets[$rid[1]] ?? null;
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * 一个工作表里所有错误值格子（XML 里 t="e"，含带公式的）：[Excel 行号][列下标（A=0）] => 错误值原文（如 #N/A）。
+     * OpenSpout 对「带公式、算出来是错误值」的格子只给「没有结果」，读库存表时要靠这里把错误值补回来（D-库存校验：
+     * 公式出错不能悄悄当 0）。用 XMLReader 流式扫一遍这页的 XML；格子没写 r 属性时按顺序推算行号、列号。
+     *
+     * @return array<int, array<int, string>>
+     */
+    private function errorCells(string $sheetName): array
+    {
+        $zip = new \ZipArchive;
+        if ($zip->open($this->path) !== true) {
+            return [];
+        }
+        $file = (self::sheetFiles($zip) ?? [])[$sheetName] ?? null;
+        // 路径里有「#」时 zip:// 认不出，改成把这页 XML 读进内存再扫（库存表的主表一般不大）
+        $inline = $file !== null && str_contains($this->path, '#') ? $zip->getFromName($file) : null;
+        $zip->close();
+        if ($file === null) {
+            return [];
+        }
+        $xml = new \XMLReader;
+        $ok = is_string($inline) ? $xml->XML($inline, null, LIBXML_NONET | LIBXML_COMPACT)
+            : $xml->open('zip://'.$this->path.'#'.$file, null, LIBXML_NONET | LIBXML_COMPACT);
+        if (! $ok) {
+            return [];
+        }
+        $out = [];
+        $row = 0;
+        $col = -1;
+        try {
+            while (@$xml->read()) {
+                if ($xml->nodeType !== \XMLReader::ELEMENT) {
+                    continue;
+                }
+                if ($xml->localName === 'row') {
+                    $r = $xml->getAttribute('r');
+                    $row = $r !== null ? (int) $r : $row + 1;
+                    $col = -1;
+                } elseif ($xml->localName === 'c') {
+                    $ref = $xml->getAttribute('r');
+                    $col = $ref !== null && preg_match('/^([A-Z]+)/', $ref, $m) ? self::colIndex($m[1]) : $col + 1;
+                    if ($xml->getAttribute('t') !== 'e' || $xml->isEmptyElement) {
+                        continue;
+                    }
+                    // 往下读到这个格子的 <v>（中间可能有 <f>）
+                    $depth = $xml->depth;
+                    while (@$xml->read() && $xml->depth > $depth) {
+                        if ($xml->nodeType === \XMLReader::ELEMENT && $xml->localName === 'v') {
+                            $v = trim($xml->readString());
+                            if ($v !== '') {
+                                $out[$row][$col] = $v;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        } finally {
+            $xml->close();
+        }
+
+        return $out;
+    }
+
+    /** 列字母转列下标（A=0、Z=25、AA=26）。 */
+    private static function colIndex(string $letters): int
+    {
+        $n = 0;
+        foreach (str_split($letters) as $ch) {
+            $n = $n * 26 + (ord($ch) - 64);
+        }
+
+        return $n - 1;
     }
 
     /**

@@ -80,6 +80,27 @@ class InventoryImportTest extends TestCase
         return (int) $res->json('id');
     }
 
+    /**
+     * 把 xlsx 里某个格子换成「带公式、缓存值是错误值」的样子（Excel 里 VLOOKUP 出错后保存就是这样）：
+     * <c r="H2" t="e"><f>VLOOKUP(...)</f><v>#N/A</v></c>。OpenSpout 写不出这种格子，只能改 XML。
+     *
+     * @param  array<string, string>  $cells  格子位置（如 H2）=> 错误值
+     */
+    private function withFormulaErrors(UploadedFile $file, array $cells): UploadedFile
+    {
+        $zip = new \ZipArchive;
+        $zip->open($file->getRealPath());
+        $xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        foreach ($cells as $ref => $err) {
+            $xml = (string) preg_replace('#<c r="'.$ref.'"[^>]*?(/>|>.*?</c>)#s', '<c r="'.$ref.'" t="e"><f>VLOOKUP(B2,Sheet9!A:B,2,0)</f><v>'.$err.'</v></c>', $xml, 1, $n);
+            $this->assertSame(1, $n, "fixture 里找不到格子 {$ref}");
+        }
+        $zip->addFromString('xl/worksheets/sheet1.xml', $xml);
+        $zip->close();
+
+        return $file;
+    }
+
     /** 某个 SKU 当前在各仓的可售数（仓库名 => 数，只列不为 0 的）。 */
     private function stockOf(string $sku): array
     {
@@ -335,6 +356,39 @@ class InventoryImportTest extends TestCase
         $this->assertSame('new', $rows[3]['status']);
         $this->assertSame('表里海外仓合计 #N/A，系统相加 2', $rows[3]['message']);
         $this->assertSame('公司 SKU「#N/A」未建档，请先在商品清单建档后重新上传', $rows[4]['message']);
+    }
+
+    /**
+     * 测试 f8cb879 严重问题：带公式、缓存值是错误值的格子（Excel 里 VLOOKUP 出错后保存的样子）也要判失败，不能按 0 覆盖；
+     * #N/A、#REF!、#VALUE!、#DIV/0! 都一样。没权限的列、合计列里的同样格子照 03 #64 处理（不影响、只提示）。
+     */
+    public function test_formula_cells_with_cached_error_fail(): void
+    {
+        $this->makeProducts(['INV-A', 'INV-B', 'INV-C', 'INV-D', 'INV-E']);
+        $this->actingAs($this->makeUser(['物流'], null, ['大健云美西', '一诺美西'], 'wl6'));
+        $rows = $this->sheet([
+            $this->line('INV-A', ['大健云美西' => 1, '一诺美西' => 5]),
+            $this->line('INV-B', ['大健云美西' => 1, '一诺美西' => 5]),
+            $this->line('INV-C', ['大健云美西' => 1, '一诺美西' => 5]),
+            $this->line('INV-D', ['大健云美西' => 1, '一诺美西' => 5]),
+            $this->line('INV-E', ['大健云美西' => 1, 'CG' => 4]),
+        ]);
+        $file = $this->withFormulaErrors(XlsxFixture::upload(['1' => $rows], 'f.xlsx'),
+            ['H2' => '#N/A', 'C3' => '#REF!', 'H4' => '#VALUE!', 'C5' => '#DIV/0!', 'M6' => '#N/A', 'N6' => '#REF!']);
+        $res = $this->postJson('/api/imports', ['kind' => 'inventory', 'file' => $file])->assertCreated();
+        $this->assertEquals(['new' => 1, 'update' => 0, 'same' => 0, 'fail' => 4], $res->json('summary.counts'));
+        $msgs = collect($this->getJson('/api/imports/'.$res->json('id').'/rows')->json('data'))->pluck('message', 'row_no');
+        $this->assertSame('H 列 一诺美西：「#N/A」不是数字', $msgs[2]);
+        $this->assertSame('C 列 大健云美西：「#REF!」不是数字', $msgs[3]);
+        $this->assertSame('H 列 一诺美西：「#VALUE!」不是数字', $msgs[4]);
+        $this->assertSame('C 列 大健云美西：「#DIV/0!」不是数字', $msgs[5]);
+        $this->assertSame('表里海外仓合计 #REF!，系统相加 1；表里总库存合计 5，系统相加 1', $msgs[6], 'CG 没权限，错误值不影响这一行（按 0 相加）；合计列错误值只提示');
+
+        $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk();
+        $this->assertSame(['INV-E'], StockItem::query()->pluck('sku')->all(), '出错的 4 行都没有按 0 入库');
+        $path = $this->get('/api/imports/'.$res->json('id').'/failures')->assertOk()->baseResponse->getFile()->getPathname();
+        $read = collect(iterator_to_array((new SpreadsheetReader($path))->rows(), false))->keyBy('row');
+        $this->assertSame('#N/A', $read[2]['values'][7], '失败文件里保留错误值原文');
     }
 
     /**
