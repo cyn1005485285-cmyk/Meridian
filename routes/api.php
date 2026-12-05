@@ -60,15 +60,15 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('ship-lines/{line}/amounts', [OrderController::class, 'fillAmounts'])->middleware('permission:orders.fill_amount');
 
         // 导入中心：权限按文件种类在 ImportService 里判断（import.shipping / import.inventory / products.manage）
-        Route::get('imports', [ImportController::class, 'index']);
+        Route::get('imports', [ImportController::class, 'index'])
+            ->middleware('permission:import.shipping|import.inventory|products.manage|batches.view_all');
         Route::post('imports', [ImportController::class, 'store']);
         Route::get('imports/{batch}', [ImportController::class, 'show']);
         Route::get('imports/{batch}/rows', [ImportController::class, 'rows']);
-        Route::get('imports/{batch}/missing-skus', [ImportController::class, 'missingSkus']);
         Route::get('imports/{batch}/failures', [ImportController::class, 'failures']);
+        Route::get('imports/{batch}/file', [ImportController::class, 'file']);
         Route::post('imports/{batch}/preview', [ImportController::class, 'preview']);
         Route::post('imports/{batch}/commit', [ImportController::class, 'commit']);
-        Route::post('imports/{batch}/revoke', [ImportController::class, 'revoke']);
         Route::delete('imports/{batch}', [ImportController::class, 'discard']);
 
         // 商品清单（需求说明 v1.12 3.1）：查看要 products.view；新增、编辑、传图、下载导入模板要 products.manage；

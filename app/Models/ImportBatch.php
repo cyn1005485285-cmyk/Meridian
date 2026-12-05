@@ -8,12 +8,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
- * 导入批次（表 import_batches）：每上传一个文件就是一个批次。
+ * 导入批次（表 import_batches）：每上传一个文件就是一个批次，batch_no 是批次号（B + 上传日期 + 当天序号，如 B20261203-001）。
  * status 依次是 uploaded（已上传）、previewing / previewed（预览中 / 已预览）、committing / committed（入库中 / 已入库），
- * 另有 discarded（已放弃）、failed（失败）、revoked（已撤销，v0.1.0）。
+ * 另有 discarded（已放弃）、failed（解析失败）、revoked（已撤销，只有 v0.1.0 的老数据；v1 起不做撤销，D-无撤销）。
+ * 导入记录里的显示（需求说明 v1.13 3.5）：uploaded / previewing / committing 是「处理中」（含排队），previewed 是「待确认」，
+ * committed 是「已完成」，failed 是「解析失败」；discarded 不显示。
  * file_sha256 用来拦截完全相同的文件重复上传；options 是导入选项，sheets 是各页情况，summary 是预览和入库的统计。
  *
  * @property int $id
+ * @property string|null $batch_no
  * @property string $kind
  * @property string $status
  * @property string $original_name
@@ -27,6 +30,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $error
  * @property int $user_id
  * @property Carbon|null $committed_at
+ * @property Carbon|null $created_at
  * @property Carbon|null $revoked_at
  */
 class ImportBatch extends Model
@@ -46,7 +50,7 @@ class ImportBatch extends Model
     ];
 
     protected $fillable = [
-        'kind', 'status', 'original_name', 'stored_path', 'file_sha256', 'file_size', 'options', 'sheets',
+        'batch_no', 'kind', 'status', 'original_name', 'stored_path', 'file_sha256', 'file_size', 'options', 'sheets',
         'summary', 'progress', 'error', 'user_id', 'committed_at', 'revoked_at', 'revoked_by',
     ];
 

@@ -143,30 +143,77 @@ export interface ProductListResponse {
  * 导入批次（/api/imports）。status：uploaded / previewing / committing 处理中，previewed 待确认，committed 已完成，failed 解析失败。
  * summary 里是预览统计；商品清单还有 price_ignored（采购价列已忽略）、changed_on_commit（确认时数据有变化，已刷新预览）。
  */
+/**
+ * 导入批次（/api/imports，需求说明 v1.13 3.5）。status：uploaded / previewing / committing 是「处理中」（含排队），
+ * previewed 是「待确认」，committed 是「已完成」，failed 是「解析失败」，discarded 是已放弃（列表不显示）。
+ * can_* 是当前用户能做的操作；sheets、summary 只在详情里有。
+ */
 export interface ImportBatch {
     id: number;
+    batch_no: string | null;
     kind: 'shipping' | 'inventory' | 'products';
     kind_name: string;
     status: string;
     original_name: string;
+    sheets_selected: string[];
+    file_size: number;
     progress: number;
     error: string | null;
     user: { id: number; name: string } | null;
     created_at: string | null;
     committed_at: string | null;
+    rows: number | null;
     counts: Record<string, number> | null;
+    problems: number;
     is_owner: boolean;
+    can_confirm: boolean;
+    can_discard: boolean;
+    can_download_failures: boolean;
+    can_download_file: boolean;
+    sheets?: ImportSheet[] | null;
     summary?: Record<string, unknown> | null;
+    problem_statuses?: string[];
 }
 
-/** 导入批次里的一行结果（/api/imports/{id}/rows）。商品清单的 data.main 是所属主 SKU。 */
+/** 发货表工作簿里的一个工作表（3.2 第 2 步「选择业务页」）：数据行数、订单日期范围；skip 是跳过的原因。 */
+export interface ImportSheet {
+    name: string;
+    visible: boolean;
+    business: boolean;
+    rows: number;
+    from: string | null;
+    to: string | null;
+    skip: string | null;
+}
+
+/**
+ * 导入批次里的一行结果（/api/imports/{id}/rows）。商品清单的 data.main 是所属主 SKU；
+ * 发货表的 data 是预览要显示的原文（平台、订单日期、订单号、客户名称、公司 SKU、数量、仓库、行类别，有金额权限时还有成本、单价），
+ * data.raw 是出问题的字段的原值。
+ */
 export interface ImportRowItem {
     id: number;
     sheet: string | null;
     row_no: number | null;
     status: string;
+    store: string | null;
     field: string | null;
     message: string | null;
     ref: string | null;
-    data: { main?: string | null } | null;
+    data: ShipPreviewData & { main?: string | null; raw?: string } | null;
+}
+
+/** 发货表预览一行的原文（3.2「预览页面」表格列）。 */
+export interface ShipPreviewData {
+    label?: string;
+    date?: string | null;
+    date_raw?: string | null;
+    order?: string;
+    cust?: string;
+    sku?: string;
+    qty?: string;
+    wh?: string;
+    cats?: string[];
+    cost?: string;
+    price?: string;
 }

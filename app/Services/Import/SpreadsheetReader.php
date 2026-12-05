@@ -10,7 +10,7 @@ use OpenSpout\Reader\XLSX\Reader;
 
 /**
  * 流式读取 .xlsx：只读值，公式取 Excel 保存时的计算结果，空行跳过。
- * 行号与 Excel 一致（从 1 开始），列下标从 0 开始（A=0）。
+ * 行号与 Excel 一致（从 1 开始，中间有空行也不错位），列下标从 0 开始（A=0）。
  */
 class SpreadsheetReader
 {
@@ -36,7 +36,9 @@ class SpreadsheetReader
      */
     public function rows(?array $sheets = null, ?int $maxRowsPerSheet = null): Generator
     {
-        $reader = new Reader(new Options);
+        // 保留空行：OpenSpout 不保留空行时，行迭代器的 key 是「读到的第几个非空行」，表里有空行时行号会和 Excel 对不上
+        // （测试 9f319e1 问题 1）；保留空行时 key 是 Excel 行号，空行在下面「全空就跳过」去掉
+        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
         try {
             $reader->open($this->path);
         } catch (\Throwable $e) {
@@ -94,6 +96,62 @@ class SpreadsheetReader
         $reader->close();
 
         return $out;
+    }
+
+    /**
+     * 估算几个工作表一共有多少行（显示后台处理进度用）：读每个工作表 XML 开头的 dimension（如 A1:U1139 → 1139 行），
+     * 不用把整页读一遍。有一页估不出来（没写 dimension）就返回 null。
+     *
+     * @param  array<int, string>  $names
+     */
+    public function estimateRows(array $names): ?int
+    {
+        $zip = new \ZipArchive;
+        if ($zip->open($this->path) !== true) {
+            return null;
+        }
+        try {
+            $wb = $zip->getFromName('xl/workbook.xml');
+            $rels = $zip->getFromName('xl/_rels/workbook.xml.rels');
+            if (! is_string($wb) || ! is_string($rels)) {
+                return null;
+            }
+            // 关系 ID → 工作表文件路径
+            $targets = [];
+            preg_match_all('/<Relationship\b[^>]*>/', $rels, $rm);
+            foreach ($rm[0] as $tag) {
+                if (preg_match('/\bId="([^"]+)"/', $tag, $id) && preg_match('/\bTarget="([^"]+)"/', $tag, $tg)) {
+                    $t = $tg[1];
+                    $targets[$id[1]] = str_starts_with($t, '/') ? ltrim($t, '/') : 'xl/'.$t;
+                }
+            }
+            // 工作表名称 → 文件路径
+            $files = [];
+            preg_match_all('/<sheet\b[^>]*>/', $wb, $sm);
+            foreach ($sm[0] as $tag) {
+                if (preg_match('/\bname="([^"]*)"/', $tag, $nm) && preg_match('/\br:id="([^"]+)"/', $tag, $rid)) {
+                    $files[html_entity_decode($nm[1], ENT_QUOTES | ENT_XML1)] = $targets[$rid[1]] ?? null;
+                }
+            }
+            $total = 0;
+            foreach ($names as $name) {
+                $file = $files[$name] ?? null;
+                $stream = $file ? $zip->getStream($file) : false;
+                if (! $stream) {
+                    return null;
+                }
+                $head = (string) fread($stream, 4096);
+                fclose($stream);
+                if (! preg_match('/<dimension ref="[A-Z]+\d+(?::[A-Z]+(\d+))?"/', $head, $d)) {
+                    return null;
+                }
+                $total += (int) ($d[1] ?? 1);
+            }
+
+            return $total;
+        } finally {
+            $zip->close();
+        }
     }
 
     /**
