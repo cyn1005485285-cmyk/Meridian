@@ -1,5 +1,5 @@
 /**
- * 商品字段的下拉选项（需求说明 v1.10 3.1「字段」），和后端 App\Models\Product 的常量一致。
+ * 商品字段的下拉选项（需求说明 v1.11 3.1「字段」），和后端 App\Models\Product 的常量一致。
  * 页面筛选、新增和编辑表单共用。
  */
 export const PRODUCT_STATUSES = ['在售', '不再合作', '淘汰'];

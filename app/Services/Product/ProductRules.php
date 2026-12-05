@@ -8,7 +8,7 @@ use App\Support\Normalize;
 
 /**
  * 商品字段的格式和关系校验，商品清单页面的新增、编辑（ProductController）和商品清单导入（ProductImporter）共用，
- * 保证两边规则一致。口径见需求说明 v1.10 3.1「字段」、3.4「规则」、第四节模板。
+ * 保证两边规则一致。口径见需求说明 v1.11 3.1「字段」、3.4「规则」、第四节模板。
  */
 final class ProductRules
 {
@@ -124,23 +124,25 @@ final class ProductRules
     }
 
     /**
-     * 组装分件写法的检查：序号从 1 开始、不大于总件数，总件数至少 2（如 -3OF2、-1OF1 不对）。没问题返回 null。
+     * 组装分件写法的检查（v1.11）：序号从 1 开始、不大于总件数，总件数至少 2（如 -0OF2、-3OF2、-1OF1 不对）。没问题返回 null。
+     * 同一个整套可以有总件数不同的两种包装（如 1OF3～3OF3 和 1OF2～2OF2，D-组装），所以不检查同一整套下总件数是否一致。
      *
      * @param  array{0: string, 1: int, 2: int}  $part  Product::parseSetPart 的结果
      */
     public static function setPartError(array $part): ?string
     {
-        [$set, $idx, $total] = $part;
+        [, $idx, $total] = $part;
         if ($total < 2 || $idx < 1 || $idx > $total) {
-            return "组装分件写法不对：序号要在 1 到总件数之间，总件数至少 2（{$set} 第 {$idx}/{$total} 件）";
+            return '分件写法不对：序号要在 1 到总件数之间，总件数至少 2';
         }
 
         return null;
     }
 
     /**
-     * 按商品的最终状态检查关系，返回 [关系字段, 出错的字段, 错误说明]（需求说明 3.1「交互」、3.4「规则」）：
-     * - 组装分件：写法要对；整套 SKU 要已建档（或在同一文件里），且本身是主 SKU；所属主 SKU 就是整套 SKU，填了别的报错；
+     * 按商品的最终状态检查关系，返回 [关系字段, 出错的字段, 错误说明]（需求说明 v1.11 3.1「交互」、3.4「规则」）：
+     * - 组装分件：写法要对；整套 SKU 要已建档（或在同一文件里）。所属主 SKU 由系统推出、不用填（填了也按推出的算）：
+     *   整套是主 SKU 时就是整套本身，整套是其他用名（X-T）时取它的所属主 SKU（X）；组装所属整套仍记 X-T；
      * - 其他 SKU：所属主 SKU 不能是自己，要已建档（或在同一文件里），且本身是主 SKU（不能指向其他用名）；
      *   自己下面已经挂着其他用名或分件的，不能再设所属主 SKU（否则变成两层）。
      *
@@ -161,14 +163,8 @@ final class ProductRules
             if (! $set) {
                 return [$none, 'sku', "组装分件的整套 SKU「{$part[0]}」未建档"];
             }
-            if ($set['main_sku'] !== null) {
-                return [$none, 'sku', "整套 SKU「{$set['sku']}」本身是其他用名（所属主 SKU 是 {$set['main_sku']}），分件只能挂在主 SKU 下"];
-            }
-            if ($main !== null && mb_strtoupper($main) !== mb_strtoupper($set['sku'])) {
-                return [$none, 'main_sku', "组装分件的所属主 SKU 就是整套 SKU「{$set['sku']}」，不用另填"];
-            }
 
-            return [['main_sku' => $set['sku'], 'set_sku' => $set['sku'], 'set_index' => $part[1], 'set_total' => $part[2]], null, null];
+            return [['main_sku' => self::partMain($set), 'set_sku' => $set['sku'], 'set_index' => $part[1], 'set_total' => $part[2]], null, null];
         }
         if ($main === null) {
             return [$none, null, null];
@@ -188,6 +184,16 @@ final class ProductRules
         }
 
         return [['main_sku' => $target['sku'], 'set_sku' => null, 'set_index' => null, 'set_total' => null], null, null];
+    }
+
+    /**
+     * 分件的所属主 SKU（v1.11）：整套是主 SKU 时就是整套本身，整套是其他用名时取它的所属主 SKU。
+     *
+     * @param  array{sku: string, main_sku: string|null}  $set  整套 SKU 的最终状态
+     */
+    public static function partMain(array $set): string
+    {
+        return $set['main_sku'] ?? $set['sku'];
     }
 
     /**

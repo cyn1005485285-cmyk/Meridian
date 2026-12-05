@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * 商品（表 products）：公司 SKU 档案，需求说明 v1.10 3.1。发货表、库存表里的公司 SKU 要先在这里建档（K-未建档）。
+ * 商品（表 products）：公司 SKU 档案，需求说明 v1.11 3.1。发货表、库存表里的公司 SKU 要先在这里建档（K-未建档）。
  * - 其他用名（如 30010-AB-T）是独立的 SKU，main_sku 记所属主 SKU；main_sku 为空表示自己是主 SKU（D-独立SKU、D-对照表）。
  * - 组装分件按「整套SKU-序号OF总件数」自动识别，set_sku / set_index / set_total 由系统填（D-组装）。
  * - 提前期、安全天数为空时，补货计算用系统参数里的默认值（K-公式）。
@@ -109,6 +109,18 @@ class Product extends Model
         }
 
         return [$m[1], (int) $m[2], (int) $m[3]];
+    }
+
+    /**
+     * 整套 SKU 的所属主 SKU 变了以后，让它的分件跟着走（v1.11：分件的所属主 SKU 由系统推出，
+     * 整套是主 SKU 时是整套本身，整套是其他用名时取整套的所属主 SKU）。返回改了几个分件。
+     */
+    public static function syncPartsMain(string $setSku, ?string $setMain, ?int $userId): int
+    {
+        $target = $setMain ?? $setSku;
+
+        return self::query()->where('set_sku', $setSku)->where('main_sku', '!=', $target)
+            ->update(['main_sku' => $target, 'updated_by' => $userId, 'updated_at' => now()]);
     }
 
     /** 是不是组装分件（建档时已按写法识别并记下整套 SKU）。 */

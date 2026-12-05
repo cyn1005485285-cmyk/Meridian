@@ -71,7 +71,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('imports/{batch}/revoke', [ImportController::class, 'revoke']);
         Route::delete('imports/{batch}', [ImportController::class, 'discard']);
 
-        // 商品清单（需求说明 v1.10 3.1）：查看要 products.view；新增、编辑、传图、下载导入模板要 products.manage；
+        // 商品清单（需求说明 v1.11 3.1）：查看要 products.view；新增、编辑、传图、下载导入模板要 products.manage；
         // 只改上架日期要 products.launch_date 或 products.manage（D-上架日期）
         Route::get('products', [ProductController::class, 'index'])->middleware('permission:products.view');
         Route::get('products/template', [ProductController::class, 'template'])->middleware('permission:products.manage');

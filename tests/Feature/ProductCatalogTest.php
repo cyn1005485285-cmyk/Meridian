@@ -10,7 +10,7 @@ use OpenSpout\Reader\XLSX\Reader;
 use Tests\TestCase;
 
 /**
- * 商品清单页面的接口（需求说明 v1.10 3.1「验收标准」）。SKU 都是编造的（9xxxx 开头），不用真实资料。
+ * 商品清单页面的接口（需求说明 v1.11 3.1「验收标准」）。SKU 都是编造的（9xxxx 开头），不用真实资料。
  */
 class ProductCatalogTest extends TestCase
 {
@@ -110,20 +110,54 @@ class ProductCatalogTest extends TestCase
         $this->assertSame([['sku' => '90001-BK-T', 'relation' => '其他用名']], array_map(fn ($r) => ['sku' => $r['sku'], 'relation' => $r['relation']], $detail->json('related')));
     }
 
-    /** 验收 5：组装分件按写法自动识别「整套 第 1/2 件」，所属主 SKU 就是整套 SKU；整套 SKU 未建档、写法不对时保存失败；整套 SKU 显示「整套」。 */
+    /**
+     * 验收 5（v1.11）：组装分件按写法自动识别「整套 第 1/2 件」，所属主 SKU 由系统推出（整套是主 SKU 时就是整套，所属主 SKU 列填了也不算）；
+     * 整套 SKU 未建档、分件写法不对时保存失败；整套 SKU 显示「整套」；同一个整套可以有总件数不同的两种包装。
+     */
     public function test_set_parts_are_recognised(): void
     {
         $this->actingAs($this->makeUser());
         $this->postJson('/api/products', $this->form(['sku' => '90005-BK-1OF2']))->assertStatus(422)->assertJsonValidationErrors(['sku']);
         $this->postJson('/api/products', $this->form(['sku' => '90005-BK']))->assertCreated();
+        $this->postJson('/api/products', $this->form(['sku' => '90001-BK']))->assertCreated();
         $part = $this->postJson('/api/products', $this->form(['sku' => '90005-BK-1of2']))->assertCreated();
         $part->assertJsonPath('set_sku', '90005-BK')->assertJsonPath('set_index', 1)->assertJsonPath('set_total', 2)->assertJsonPath('main_sku', '90005-BK');
-        $this->postJson('/api/products', $this->form(['sku' => '90005-BK-3OF2']))->assertStatus(422)->assertJsonValidationErrors(['sku']);
-        $this->postJson('/api/products', $this->form(['sku' => '90005-BK-2OF2', 'main_sku' => '90001-BK']))->assertStatus(422);
+        foreach (['90005-BK-3OF2', '90005-BK-0OF2', '90005-BK-1OF1'] as $bad) {
+            $this->assertSame('分件写法不对：序号要在 1 到总件数之间，总件数至少 2',
+                $this->postJson('/api/products', $this->form(['sku' => $bad]))->assertStatus(422)->json('errors.sku.0'));
+        }
+        $this->postJson('/api/products', $this->form(['sku' => '90005-BK-2OF2', 'main_sku' => '90001-BK']))->assertCreated()->assertJsonPath('main_sku', '90005-BK');
+        $this->postJson('/api/products', $this->form(['sku' => '90005-BK-1OF3']))->assertCreated();
         $rows = collect($this->getJson('/api/products')->json('data'))->keyBy('sku');
         $this->assertTrue($rows['90005-BK']['is_set']);
         $this->assertFalse($rows['90005-BK-1of2']['is_set']);
-        $this->getJson('/api/products')->assertJsonPath('stats.parts', 1)->assertJsonPath('stats.mains', 1);
+        $this->getJson('/api/products')->assertJsonPath('stats.parts', 3)->assertJsonPath('stats.mains', 2);
+    }
+
+    /**
+     * v1.11：整套 SKU 是其他用名（X-T）时，分件的所属主 SKU 取 X，组装所属整套仍是 X-T；
+     * 整套改了所属主 SKU，分件跟着走；挂着分件的主 SKU 不能再填所属主 SKU。
+     */
+    public function test_set_parts_under_alias_follow_the_main(): void
+    {
+        $this->actingAs($this->makeUser());
+        foreach (['90006-BK', '90007-BK'] as $sku) {
+            $this->postJson('/api/products', $this->form(['sku' => $sku]))->assertCreated();
+        }
+        $alias = $this->postJson('/api/products', $this->form(['sku' => '90006-BK-T', 'main_sku' => '90006-BK']))->json('id');
+        $part = $this->postJson('/api/products', $this->form(['sku' => '90006-BK-T-1OF2']))->assertCreated();
+        $part->assertJsonPath('main_sku', '90006-BK')->assertJsonPath('set_sku', '90006-BK-T');
+        $this->postJson('/api/products', $this->form(['sku' => '90007-BK-1OF2']))->assertCreated();
+        $set = Product::query()->where('sku', '90007-BK')->value('id');
+        $this->putJson("/api/products/{$set}", ['main_sku' => '90006-BK'])->assertStatus(422)->assertJsonValidationErrors(['main_sku']);
+
+        $this->putJson("/api/products/{$alias}", ['main_sku' => '90007-BK'])->assertOk();
+        $this->assertSame('90007-BK', Product::query()->where('sku', '90006-BK-T-1OF2')->value('main_sku'));
+        $this->assertStringContainsString('1 个分件的所属主 SKU 跟着改为 90007-BK', AuditLog::query()->where('action', '编辑商品')->latest('id')->value('detail'));
+        $this->putJson("/api/products/{$alias}", ['main_sku' => ''])->assertOk();
+        $this->assertSame('90006-BK-T', Product::query()->where('sku', '90006-BK-T-1OF2')->value('main_sku'));
+        $related = $this->getJson('/api/products/'.Product::query()->where('sku', '90006-BK-T')->value('id'))->json('related');
+        $this->assertSame([['90006-BK-T-1OF2', '分件 1/2']], array_map(fn ($r) => [$r['sku'], $r['relation']], $related));
     }
 
     /** 验收 7、9：填上架日期后「缺上架日期」个数减 1（分件不算）；上架日期在今天之后显示「计划上架」。编辑时空值清空字段，记修改前后值。 */

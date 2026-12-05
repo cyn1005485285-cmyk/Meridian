@@ -15,7 +15,7 @@ use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
- * 商品清单导入（需求说明 v1.10 3.4，模板见第四节）：按公司 SKU 匹配，库里没有就新增，有就更新。
+ * 商品清单导入（需求说明 v1.11 3.4，模板见第四节）：按公司 SKU 匹配，库里没有就新增，有就更新。
  * - 更新时模板里留空的列保留原值（要清空到商品清单页面编辑）；
  * - 同一文件里同一个 SKU 出现两次，两行都失败；
  * - 所属主 SKU 要是库里已有的主 SKU，或同一文件里的主 SKU 行；组装分件按写法自动识别，整套 SKU 要已建档或在同一文件里；
@@ -223,9 +223,15 @@ class ProductImporter
                     continue;
                 }
                 $key = mb_strtoupper($r['sku']);
-                $part = Product::parseSetPart($r['sku']);
-                $main = $part ? $part[0] : ($r['main_input'] ?? ($state[$key]['main_sku'] ?? null));
+                $main = Product::parseSetPart($r['sku']) ? null : ($r['main_input'] ?? ($state[$key]['main_sku'] ?? null));
                 $state[$key] = ['sku' => $existing->get($key)->sku ?? $r['sku'], 'main_sku' => $main];
+            }
+            // 分件的所属主 SKU 跟着整套走（v1.11）：整套是主 SKU 就是整套，整套是其他用名就取整套的所属主 SKU
+            foreach ($state as $key => $st) {
+                $part = Product::parseSetPart($st['sku']);
+                if ($part && isset($state[mb_strtoupper($part[0])])) {
+                    $state[$key]['main_sku'] = ProductRules::partMain($state[mb_strtoupper($part[0])]);
+                }
             }
             $children = [];
             foreach ($state as $s) {
@@ -363,6 +369,10 @@ class ProductImporter
                     $old->update($r['changes'] + ['updated_by' => $batch->user_id]);
                     RecordChange::query()->create(['batch_id' => $batch->id, 'user_id' => $batch->user_id, 'entity' => 'product',
                         'entity_id' => $old->id, 'action' => 'update', 'before' => $before, 'after' => $r['changes']]);
+                    if (array_key_exists('main_sku', $r['changes'])) {
+                        // 整套 SKU 的所属主 SKU 变了，没在本文件里的分件也跟着改（v1.11）
+                        Product::syncPartsMain($old->sku, $r['changes']['main_sku'], $batch->user_id);
+                    }
                 }
             }
         });

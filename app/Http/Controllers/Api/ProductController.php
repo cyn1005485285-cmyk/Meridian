@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * 商品清单（需求说明 v1.10 3.1）：公司 SKU 档案。发货表、库存表的公司 SKU 必须先在这里建档（K-未建档）。
+ * 商品清单（需求说明 v1.11 3.1）：公司 SKU 档案。发货表、库存表的公司 SKU 必须先在这里建档（K-未建档）。
  * - 查看要 products.view，所有人看到全部商品（商品不分店铺、仓库）；
  * - 新增、编辑、传图片、下载导入模板要 products.manage（D-商品维护）；
  * - 最新采购价和币种要 products.purchase_price 才返回（D-采购价权限）；
@@ -81,12 +81,14 @@ class ProductController extends Controller
         return response()->json($this->present($product, $price, $sets, true) + [
             'related' => $related->map(fn (Product $r) => [
                 'id' => $r->id, 'sku' => $r->sku, 'factory' => $r->factory, 'status' => $r->status,
-                'relation' => $r->main_sku === null ? '主 SKU' : ($r->set_sku !== null ? "分件 {$r->set_index}/{$r->set_total}" : '其他用名'),
+                // 整套是其他用名时，分件挂在整套的主 SKU 下，关系里写明是哪个整套的分件
+                'relation' => $r->main_sku === null ? '主 SKU' : ($r->set_sku !== null
+                    ? "分件 {$r->set_index}/{$r->set_total}".($r->set_sku !== $r->main_sku ? "（{$r->set_sku}）" : '') : '其他用名'),
             ]),
         ]);
     }
 
-    /** 新增商品（products.manage）：校验字段和关系，记创建人、操作日志和修改记录。 */
+    /** 新增商品（products.manage）：校验字段和关系（分件的所属主 SKU 由系统推出，v1.11），记创建人、操作日志和修改记录。 */
     public function store(Request $request): JsonResponse
     {
         $sku = Normalize::text($request->input('sku'));
@@ -142,8 +144,13 @@ class ProductController extends Controller
             $product->update($changes + ['updated_by' => $request->user()->id]);
             RecordChange::query()->create(['user_id' => $request->user()->id, 'entity' => 'product', 'entity_id' => $product->id,
                 'action' => 'manual_edit', 'before' => $before, 'after' => $changes]);
-            Audit::log('编辑商品', $product->sku, ProductRules::describeChanges($before,
-                array_diff_key($changes, array_flip(['set_sku', 'set_index', 'set_total']))));
+            $detail = ProductRules::describeChanges($before, array_diff_key($changes, array_flip(['set_sku', 'set_index', 'set_total'])));
+            if (array_key_exists('main_sku', $changes)
+                && ($n = Product::syncPartsMain($product->sku, $changes['main_sku'], $request->user()->id)) > 0) {
+                // 整套 SKU 的所属主 SKU 变了，分件跟着改（v1.11）
+                $detail .= "（{$n} 个分件的所属主 SKU 跟着改为 ".($changes['main_sku'] ?? $product->sku).'）';
+            }
+            Audit::log('编辑商品', $product->sku, $detail);
         }
 
         return response()->json($this->present($product->refresh(), $request->user()->can('products.purchase_price'), $this->setSkus([$product->sku]), true));

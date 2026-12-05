@@ -127,7 +127,7 @@ import { useAuth } from '@/stores/auth';
 import type { ProductListResponse, ProductRow } from '@/types';
 
 /**
- * 商品清单（需求说明 v1.10 3.1，原型「商品清单」）：公司 SKU 档案。
+ * 商品清单（需求说明 v1.11 3.1，原型「商品清单」）：公司 SKU 档案。
  * - 统计卡片：商品总数、主 SKU、其他用名、组装分件、资料不全、缺上架日期（后两张可以点，和下面的勾选一样）；
  * - 筛选、按主 SKU 分组 / 平铺、分页（每页 50）都在后端做；
  * - 有 products.manage 的人能新增、编辑、导入、传图；只有 products.launch_date 的人只能改上架日期（D-上架日期）；

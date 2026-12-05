@@ -71,7 +71,7 @@ export interface PermissionGroup {
 }
 
 /**
- * 商品清单列表里的一行（/api/products，需求说明 v1.10 3.1）。
+ * 商品清单列表里的一行（/api/products，需求说明 v1.11 3.1）。
  * 数字以字符串返回（去掉末尾的 0）；没有「查看采购价」权限时没有 purchase_price、price_currency 两个字段。
  */
 export interface ProductRow {

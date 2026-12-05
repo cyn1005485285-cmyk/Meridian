@@ -11,7 +11,7 @@ use Tests\Support\XlsxFixture;
 use Tests\TestCase;
 
 /**
- * 商品清单导入（需求说明 v1.10 3.4、第四节）：新增、更新、无变化、失败的判断，关系检查，采购价权限，确认时重新校验，失败文件。
+ * 商品清单导入（需求说明 v1.11 3.4、第四节）：新增、更新、无变化、失败的判断，关系检查，采购价权限，确认时重新校验，失败文件。
  * SKU 都是编造的（9xxxx 开头）。
  */
 class ProductImportTest extends TestCase
@@ -192,6 +192,39 @@ class ProductImportTest extends TestCase
         $again = $this->upload([$this->row(['公司SKU' => '90062-BK'])]);
         $this->deleteJson('/api/imports/'.$again->json('id'))->assertOk();
         $this->assertDatabaseHas('audit_logs', ['action' => '放弃导入', 'target' => '商品清单 #'.$again->json('id')]);
+    }
+
+    /**
+     * v1.11：整套是其他用名时分件挂在整套的主 SKU 下（同一文件里也行，所属主SKU 列填了也按推出的算）；
+     * 整套在文件里改了所属主 SKU，没在文件里的分件也跟着走；商品清单不做同文件拦截，原样再传显示「无变化」。
+     */
+    public function test_alias_sets_and_same_file_reupload(): void
+    {
+        $this->actingAs($this->makeUser());
+        Product::query()->create(['sku' => '90070-BK', 'status' => '在售']);
+        Product::query()->create(['sku' => '90071-BK', 'status' => '在售']);
+        $rows = [
+            $this->row(['公司SKU' => '90070-BK-T', '所属主SKU' => '90070-BK']),
+            $this->row(['公司SKU' => '90070-BK-T-1OF2', '所属主SKU' => '90071-BK']),
+            $this->row(['公司SKU' => '90070-BK-T-2OF2']),
+            $this->row(['公司SKU' => '90070-BK-T-0OF2']),
+        ];
+        $res = $this->upload($rows);
+        $r = $this->results($res->json('id'));
+        $this->assertSame(['new', '新增；识别为组装分件：90070-BK-T 第 1/2 件'], $r['3:90070-BK-T-1OF2']);
+        $this->assertSame(['fail', '分件写法不对：序号要在 1 到总件数之间，总件数至少 2'], $r['5:90070-BK-T-0OF2']);
+        $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk()->assertJsonPath('status', 'committed');
+        $part = Product::query()->where('sku', '90070-BK-T-1OF2')->first();
+        $this->assertSame(['90070-BK', '90070-BK-T'], [$part->main_sku, $part->set_sku]);
+
+        // 一模一样的文件再传：不拦截，能入库的行都是「无变化」
+        $again = $this->upload($rows);
+        $this->assertEquals(['rows' => 4, 'new' => 0, 'update' => 0, 'same' => 3, 'fail' => 1], $again->json('summary.counts'));
+
+        // 只改整套的所属主 SKU：文件里没有的分件也跟着改
+        $move = $this->upload([$this->row(['公司SKU' => '90070-BK-T', '所属主SKU' => '90071-BK'])]);
+        $this->postJson('/api/imports/'.$move->json('id').'/commit')->assertOk()->assertJsonPath('status', 'committed');
+        $this->assertSame(['90071-BK', '90071-BK'], Product::query()->whereIn('sku', ['90070-BK-T-1OF2', '90070-BK-T-2OF2'])->orderBy('sku')->pluck('main_sku')->all());
     }
 
     /** 验收 1：下载的模板能直接填写导入。示例行没删时：主 SKU、其他用名新增，组装分件因整套 SKU 没建档失败。 */
