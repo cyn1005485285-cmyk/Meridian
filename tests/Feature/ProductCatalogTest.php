@@ -135,29 +135,41 @@ class ProductCatalogTest extends TestCase
     }
 
     /**
-     * v1.11：整套 SKU 是其他用名（X-T）时，分件的所属主 SKU 取 X，组装所属整套仍是 X-T；
-     * 整套改了所属主 SKU，分件跟着走；挂着分件的主 SKU 不能再填所属主 SKU。
+     * v1.11、v1.12 草稿：整套 SKU 是其他用名（X-T）时，分件的所属主 SKU 取 X，组装所属整套仍是 X-T；
+     * 「不能两层」只看挂在下面的其他用名：挂着分件的整套也能设所属主 SKU，分件跟着走；挂着其他用名的不能设。
      */
     public function test_set_parts_under_alias_follow_the_main(): void
     {
         $this->actingAs($this->makeUser());
-        foreach (['90006-BK', '90007-BK'] as $sku) {
+        foreach (['90006-BK', '90007-BK', '90008-BK'] as $sku) {
             $this->postJson('/api/products', $this->form(['sku' => $sku]))->assertCreated();
         }
         $alias = $this->postJson('/api/products', $this->form(['sku' => '90006-BK-T', 'main_sku' => '90006-BK']))->json('id');
         $part = $this->postJson('/api/products', $this->form(['sku' => '90006-BK-T-1OF2']))->assertCreated();
         $part->assertJsonPath('main_sku', '90006-BK')->assertJsonPath('set_sku', '90006-BK-T');
         $this->postJson('/api/products', $this->form(['sku' => '90007-BK-1OF2']))->assertCreated();
-        $set = Product::query()->where('sku', '90007-BK')->value('id');
-        $this->putJson("/api/products/{$set}", ['main_sku' => '90006-BK'])->assertStatus(422)->assertJsonValidationErrors(['main_sku']);
+        $this->postJson('/api/products', $this->form(['sku' => '90008-BK-T', 'main_sku' => '90008-BK']))->assertCreated();
+        $id = fn (string $sku) => Product::query()->where('sku', $sku)->value('id');
+        $mainOf = fn (string $sku) => Product::query()->where('sku', $sku)->value('main_sku');
 
-        $this->putJson("/api/products/{$alias}", ['main_sku' => '90007-BK'])->assertOk();
-        $this->assertSame('90007-BK', Product::query()->where('sku', '90006-BK-T-1OF2')->value('main_sku'));
-        $this->assertStringContainsString('1 个分件的所属主 SKU 跟着改为 90007-BK', AuditLog::query()->where('action', '编辑商品')->latest('id')->value('detail'));
+        // 90007-BK 下面只挂着分件：可以挂到 90006-BK 下，分件跟着改
+        $this->putJson('/api/products/'.$id('90007-BK'), ['main_sku' => '90006-BK'])->assertOk();
+        $this->assertSame('90006-BK', $mainOf('90007-BK-1OF2'));
+        $this->assertStringContainsString('1 个分件的所属主 SKU 跟着改为 90006-BK', AuditLog::query()->where('action', '编辑商品')->latest('id')->value('detail'));
+        // 90008-BK 下面挂着其他用名：不能再设所属主 SKU
+        $err = $this->putJson('/api/products/'.$id('90008-BK'), ['main_sku' => '90006-BK'])->assertStatus(422)->json('errors.main_sku.0');
+        $this->assertSame('「90008-BK」下面还挂着其他用名，不能再设所属主 SKU', $err);
+
+        // X-T 清空所属主 SKU 变回主 SKU，分件的所属主变回 X-T；再挂到别的主 SKU 下，分件跟着走
         $this->putJson("/api/products/{$alias}", ['main_sku' => ''])->assertOk();
-        $this->assertSame('90006-BK-T', Product::query()->where('sku', '90006-BK-T-1OF2')->value('main_sku'));
-        $related = $this->getJson('/api/products/'.Product::query()->where('sku', '90006-BK-T')->value('id'))->json('related');
+        $this->assertSame('90006-BK-T', $mainOf('90006-BK-T-1OF2'));
+        $related = $this->getJson("/api/products/{$alias}")->json('related');
         $this->assertSame([['90006-BK-T-1OF2', '分件 1/2']], array_map(fn ($r) => [$r['sku'], $r['relation']], $related));
+        $this->putJson("/api/products/{$alias}", ['main_sku' => '90008-BK'])->assertOk();
+        $this->assertSame('90008-BK', $mainOf('90006-BK-T-1OF2'));
+        // 主 SKU 的关联 SKU 里，整套是其他用名的分件写明是哪个整套的
+        $related = $this->getJson('/api/products/'.$id('90008-BK'))->json('related');
+        $this->assertContains(['90006-BK-T-1OF2', '分件 1/2（90006-BK-T）'], array_map(fn ($r) => [$r['sku'], $r['relation']], $related));
     }
 
     /** 验收 7、9：填上架日期后「缺上架日期」个数减 1（分件不算）；上架日期在今天之后显示「计划上架」。编辑时空值清空字段，记修改前后值。 */

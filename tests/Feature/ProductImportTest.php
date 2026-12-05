@@ -221,10 +221,37 @@ class ProductImportTest extends TestCase
         $again = $this->upload($rows);
         $this->assertEquals(['rows' => 4, 'new' => 0, 'update' => 0, 'same' => 3, 'fail' => 1], $again->json('summary.counts'));
 
-        // 只改整套的所属主 SKU：文件里没有的分件也跟着改
+        // 只改整套的所属主 SKU：预览里写出跟着改的分件，文件里没有的分件也跟着改（v1.12 草稿）
         $move = $this->upload([$this->row(['公司SKU' => '90070-BK-T', '所属主SKU' => '90071-BK'])]);
+        $this->assertSame(['update', '所属主SKU 90070-BK → 90071-BK；分件跟着改：90070-BK-T-1OF2、90070-BK-T-2OF2 的所属主 SKU 改为 90071-BK'],
+            array_values($this->results($move->json('id')))[0]);
         $this->postJson('/api/imports/'.$move->json('id').'/commit')->assertOk()->assertJsonPath('status', 'committed');
         $this->assertSame(['90071-BK', '90071-BK'], Product::query()->whereIn('sku', ['90070-BK-T-1OF2', '90070-BK-T-2OF2'])->orderBy('sku')->pluck('main_sku')->all());
+    }
+
+    /**
+     * v1.12 草稿：所属主 SKU 指向本文件里新建、但自己失败的那一行，这一行也失败并指明是第几行；
+     * 那个主 SKU 库里已经有的，照常入库。挂着分件（没有其他用名）的主 SKU 可以设所属主 SKU。
+     */
+    public function test_failed_main_row_and_parts_do_not_block(): void
+    {
+        $this->actingAs($this->makeUser());
+        Product::query()->create(['sku' => '90080-BK', 'status' => '在售']);
+        Product::query()->create(['sku' => '90081-BK', 'status' => '在售']);
+        Product::query()->create(['sku' => '90081-BK-1OF2', 'status' => '在售', 'main_sku' => '90081-BK', 'set_sku' => '90081-BK', 'set_index' => 1, 'set_total' => 2]);
+        $r = $this->results($this->upload([
+            $this->row(['公司SKU' => '90082-BK', '等级' => 'Z']),
+            $this->row(['公司SKU' => '90082-BK-A', '所属主SKU' => '90082-BK']),
+            $this->row(['公司SKU' => '90080-BK', '等级' => 'Z']),
+            $this->row(['公司SKU' => '90080-BK-A', '所属主SKU' => '90080-BK']),
+            $this->row(['公司SKU' => '90083-BK', '等级' => 'Z']),
+            $this->row(['公司SKU' => '90083-BK-1OF2']),
+            $this->row(['公司SKU' => '90081-BK', '所属主SKU' => '90080-BK']),
+        ])->json('id'));
+        $this->assertSame(['fail', '所属主 SKU 那一行（第 2 行）失败了'], $r['3:90082-BK-A']);
+        $this->assertSame('new', $r['5:90080-BK-A'][0]);
+        $this->assertSame(['fail', '整套 SKU 那一行（第 6 行）失败了'], $r['7:90083-BK-1OF2']);
+        $this->assertSame(['update', '所属主SKU 空 → 90080-BK；分件跟着改：90081-BK-1OF2 的所属主 SKU 改为 90080-BK'], $r['8:90081-BK']);
     }
 
     /** 验收 1：下载的模板能直接填写导入。示例行没删时：主 SKU、其他用名新增，组装分件因整套 SKU 没建档失败。 */

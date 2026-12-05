@@ -309,7 +309,8 @@ class ProductController extends Controller
 
             return $p ? ['sku' => $p->sku, 'main_sku' => $p->main_sku] : null;
         };
-        $hasChildren = fn (string $s) => $self !== null && Product::query()->where('main_sku', $s)->exists();
+        // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12 草稿）
+        $hasChildren = fn (string $s) => $self !== null && Product::query()->where('main_sku', $s)->whereNull('set_sku')->exists();
         [$rel, $field, $err] = ProductRules::relations($sku, $main, $find, $hasChildren);
         $this->throwIf($err ? [(string) $field => $err] : []);
 

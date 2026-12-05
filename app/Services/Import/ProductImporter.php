@@ -233,9 +233,10 @@ class ProductImporter
                     $state[$key]['main_sku'] = ProductRules::partMain($state[mb_strtoupper($part[0])]);
                 }
             }
+            // 「不能两层」只看挂在下面的其他用名，分件不算（v1.12 草稿，知识库 03 #61）
             $children = [];
             foreach ($state as $s) {
-                if ($s['main_sku'] !== null) {
+                if ($s['main_sku'] !== null && ! Product::parseSetPart($s['sku'])) {
                     $children[mb_strtoupper($s['main_sku'])] = true;
                 }
             }
@@ -251,7 +252,7 @@ class ProductImporter
                 $main = $r['main_input'] ?? ($old && ! Product::parseSetPart($r['sku']) ? $old->main_sku : null);
                 [$rel, $field, $err] = ProductRules::relations($r['sku'], $main, $find, $hasChildren);
                 if ($err) {
-                    $this->fail($rows[$i], (string) $field, $err.$this->failedInFile($err, $rows, $fileRow));
+                    $this->fail($rows[$i], (string) $field, $this->failedInFile($err, $rows, $fileRow) ?? $err);
                     $newFailures = true;
 
                     continue;
@@ -260,9 +261,16 @@ class ProductImporter
             }
         } while ($newFailures);
 
+        // 库里已有的分件，按整套 SKU 分组：整套改了所属主 SKU 时，预览里写出跟着改的分件
+        $parts = [];
+        foreach ($existing as $p) {
+            if ($p->set_sku !== null) {
+                $parts[mb_strtoupper($p->set_sku)][] = $p;
+            }
+        }
         foreach ($rows as $i => $r) {
             if ($r['status'] !== 'fail') {
-                $this->classify($rows[$i], $existing, $rows, $fileRow);
+                $this->classify($rows[$i], $existing, $rows, $fileRow, $parts[mb_strtoupper($r['sku'])] ?? []);
             }
         }
     }
@@ -275,8 +283,9 @@ class ProductImporter
      * @param  Collection<string, Product>  $existing  库里现有的商品，键是大写 SKU
      * @param  array<int, array<string, mixed>>  $rows
      * @param  array<string, int>  $fileRow
+     * @param  array<int, Product>  $parts  这个 SKU 作为整套时，库里已有的分件
      */
-    private function classify(array &$item, Collection $existing, array $rows, array $fileRow): void
+    private function classify(array &$item, Collection $existing, array $rows, array $fileRow, array $parts): void
     {
         $old = $existing->get(mb_strtoupper($item['sku']));
         $rel = $item['relations'];
@@ -307,6 +316,14 @@ class ProductImporter
 
             return;
         }
+        if (array_key_exists('main_sku', $changes)) {
+            // 整套的所属主 SKU 变了，库里的分件跟着改（v1.12 草稿：预览「说明」里写出跟着改的分件）
+            $target = $changes['main_sku'] ?? $old->sku;
+            $follow = array_filter($parts, fn (Product $p) => mb_strtoupper((string) $p->main_sku) !== mb_strtoupper($target));
+            if ($follow) {
+                $notes[] = '分件跟着改：'.implode('、', array_map(fn (Product $p) => $p->sku, $follow))." 的所属主 SKU 改为 {$target}";
+            }
+        }
         $item['status'] = 'update';
         $item['changes'] = $changes;
         $visible = array_diff_key($changes, array_flip(['set_sku', 'set_index', 'set_total']));
@@ -315,21 +332,23 @@ class ProductImporter
     }
 
     /**
-     * 「未建档」类的失败，如果那个 SKU 在本文件里但那一行自己失败了，补一句说明，方便用户先改那一行。
+     * 「未建档」类的失败，如果指向的 SKU 是本文件里新建、但那一行自己失败了，换成指明那一行的提示（v1.12 草稿，知识库 03 #61）：
+     * 所属主 SKU →「所属主 SKU 那一行（第 N 行）失败了」，整套 SKU →「整套 SKU 那一行（第 N 行）失败了」。
+     * 那个 SKU 库里已经有的不会走到这里（按库里的照常检查）。不是这种情况返回 null，用原来的提示。
      *
      * @param  array<int, array<string, mixed>>  $rows
      * @param  array<string, int>  $fileRow
      */
-    private function failedInFile(string $err, array $rows, array $fileRow): string
+    private function failedInFile(string $err, array $rows, array $fileRow): ?string
     {
-        if (preg_match('/「([^」]+)」未建档/u', $err, $m) && isset($fileRow[mb_strtoupper($m[1])])) {
-            $r = $rows[$fileRow[mb_strtoupper($m[1])]];
+        if (preg_match('/(所属主 SKU|整套 SKU)「([^」]+)」未建档/u', $err, $m) && isset($fileRow[mb_strtoupper($m[2])])) {
+            $r = $rows[$fileRow[mb_strtoupper($m[2])]];
             if ($r['status'] === 'fail') {
-                return "（本文件第 {$r['row']} 行有这个 SKU，但那一行失败了）";
+                return "{$m[1]} 那一行（第 {$r['row']} 行）失败了";
             }
         }
 
-        return '';
+        return null;
     }
 
     /**

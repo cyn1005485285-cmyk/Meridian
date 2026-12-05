@@ -144,11 +144,12 @@ final class ProductRules
      * - 组装分件：写法要对；整套 SKU 要已建档（或在同一文件里）。所属主 SKU 由系统推出、不用填（填了也按推出的算）：
      *   整套是主 SKU 时就是整套本身，整套是其他用名（X-T）时取它的所属主 SKU（X）；组装所属整套仍记 X-T；
      * - 其他 SKU：所属主 SKU 不能是自己，要已建档（或在同一文件里），且本身是主 SKU（不能指向其他用名）；
-     *   自己下面已经挂着其他用名或分件的，不能再设所属主 SKU（否则变成两层）。
+     *   自己下面已经挂着其他用名的，不能再设所属主 SKU（否则变成两层）。只看其他用名、不看分件（v1.12 草稿，知识库 03 #61）：
+     *   整套下面挂着分件时也能设所属主 SKU，分件的所属主 SKU 跟着整套变（Product::syncPartsMain）。
      *
      * @param  string|null  $main  要设的所属主 SKU（空表示自己是主 SKU）
      * @param  callable(string): (array{sku: string, main_sku: string|null}|null)  $find  按 SKU 查最终状态（不区分大小写），查不到返回 null
-     * @param  callable(string): bool  $hasChildren  这个 SKU 下面是否挂着其他 SKU
+     * @param  callable(string): bool  $hasChildren  这个 SKU 下面是否挂着其他用名（分件不算）
      * @return array{0: array{main_sku: string|null, set_sku: string|null, set_index: int|null, set_total: int|null}, 1: string|null, 2: string|null}
      */
     public static function relations(string $sku, ?string $main, callable $find, callable $hasChildren): array
@@ -180,7 +181,7 @@ final class ProductRules
             return [$none, 'main_sku', "「{$target['sku']}」本身是其他用名（所属主 SKU 是 {$target['main_sku']}），所属主 SKU 只能指向主 SKU"];
         }
         if ($hasChildren($sku)) {
-            return [$none, 'main_sku', "「{$sku}」下面还挂着其他用名或分件，不能再设所属主 SKU"];
+            return [$none, 'main_sku', "「{$sku}」下面还挂着其他用名，不能再设所属主 SKU"];
         }
 
         return [['main_sku' => $target['sku'], 'set_sku' => null, 'set_index' => null, 'set_total' => null], null, null];
