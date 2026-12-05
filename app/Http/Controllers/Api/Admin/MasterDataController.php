@@ -21,11 +21,16 @@ use Illuminate\Validation\ValidationException;
  */
 class MasterDataController extends Controller
 {
+    /** 店铺列表（含各店铺的平台写法），按排序号、ID 排。 */
     public function stores(): JsonResponse
     {
         return response()->json(Store::query()->with('labels:id,store_id,label,line_type')->orderBy('sort')->orderBy('id')->get());
     }
 
+    /**
+     * 新建或修改店铺（权限点 admin.master）。新建时自动把店铺编码登记为它的第一个平台写法。
+     * 修改了计单规则、且这个店铺已有发货行时，返回 needs_recompute = true，提示管理员运行 meridian:recompute-lines 重算。
+     */
     public function saveStore(Request $request, ?Store $store = null): JsonResponse
     {
         $data = $request->validate([
@@ -50,6 +55,7 @@ class MasterDataController extends Controller
         return response()->json(['store' => $store->load('labels'), 'needs_recompute' => $ruleChanged && ShipLine::query()->where('store_id', $store->id)->exists()]);
     }
 
+    /** 给店铺加一个平台写法（发货表「平台」列的写法），并指定这个写法的行类别（正常、补发、送测）。写法不区分大小写和多余空格，不能和别的店铺重复。 */
     public function addLabel(Request $request, Store $store): JsonResponse
     {
         $data = $request->validate([
@@ -63,6 +69,7 @@ class MasterDataController extends Controller
         return response()->json($label, 201);
     }
 
+    /** 删除店铺的一个平台写法；每个店铺至少要留一个。 */
     public function deleteLabel(StoreLabel $label): JsonResponse
     {
         if ($label->store->labels()->count() <= 1) {
@@ -74,11 +81,13 @@ class MasterDataController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** 仓库列表（库存表里的各仓），按排序号、ID 排。 */
     public function warehouses(): JsonResponse
     {
         return response()->json(Warehouse::query()->orderBy('sort')->orderBy('id')->get());
     }
 
+    /** 新建或修改仓库：名称、类型（海外仓 / 平台仓）、库存表表头的其他写法、三方仓编码（预留）等。 */
     public function saveWarehouse(Request $request, ?Warehouse $warehouse = null): JsonResponse
     {
         $data = $request->validate([
@@ -96,11 +105,13 @@ class MasterDataController extends Controller
         return response()->json($warehouse);
     }
 
+    /** 发货表「仓库」列的写法登记表（v0.1.0 的做法；v1 起不再对照 Sheet2，恢复导入时按需求说明当前确认版本调整）。 */
     public function shipWarehouses(): JsonResponse
     {
         return response()->json(ShipWarehouseLabel::query()->orderBy('warehouse_name')->orderBy('label')->get());
     }
 
+    /** 新建或修改一个发货表仓库写法：规范名称、是否真实发货。写法不区分大小写和多余空格，不能重复。 */
     public function saveShipWarehouse(Request $request, ?ShipWarehouseLabel $label = null): JsonResponse
     {
         $data = $request->validate([
@@ -119,6 +130,7 @@ class MasterDataController extends Controller
         return response()->json($label);
     }
 
+    /** 删除一个发货表仓库写法。 */
     public function deleteShipWarehouse(ShipWarehouseLabel $label): JsonResponse
     {
         Audit::log('删除发货仓写法', $label->label);
@@ -127,6 +139,7 @@ class MasterDataController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** 检查平台写法还没被任何店铺用过（按归一后的写法比较），用过就报 422。 */
     private function assertLabelFree(string $label): void
     {
         if (StoreLabel::query()->where('label_norm', Normalize::key($label))->exists()) {

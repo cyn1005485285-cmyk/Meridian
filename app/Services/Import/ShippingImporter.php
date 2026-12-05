@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * 发货情况表导入。口径见 docs/业务口径说明.md：
+ * 发货情况表导入（v0.1.0 的实现；口径以需求说明当前确认版本 3.2 和知识库 04「口径变更记录」为准，恢复导入时按其调整）：
  * - 唯一键「店铺 + 完整订单号 + 客户名称」，同键以最新上传为准（单价、成本在新表为空时保留原值）；
  * - 只有正常发货行计入出库、动销和下单数；
  * - 公司 SKU 必须在商品清单里，否则该行失败。
@@ -74,6 +74,7 @@ class ShippingImporter
     private const IGNORE_IN_COMPARE = ['source_sheet', 'source_row', 'wh_name', 'parent_no', 'order_key', 'customer_name',
         'price_missing', 'cost_missing', 'ship_date'];
 
+    /** 注入系统参数服务（补发、送测关键字，非真实发货关键字，物流单号的空值写法等都从系统参数读）。 */
     public function __construct(private readonly SettingsService $settings) {}
 
     /**
@@ -221,7 +222,11 @@ class ShippingImporter
         return ['deleted' => $deleted, 'restored' => $restored];
     }
 
-    /** @return array<string, string> 大写 SKU => 商品清单里的写法 */
+    /**
+     * 商品清单的 SKU 索引：大写 SKU => 商品清单里的写法，用来不区分大小写地匹配公司 SKU。
+     *
+     * @return array<string, string> 大写 SKU => 商品清单里的写法
+     */
     private function productIndex(): array
     {
         $out = [];
@@ -361,7 +366,15 @@ class ShippingImporter
         return $res;
     }
 
-    /** @param array<int, array<string, mixed>> $chunk */
+    /**
+     * 处理一块已解析的行（每块 CHUNK 行）：
+     * 1. 一次查出这块里已入库的同键行；
+     * 2. 同一文件里唯一键重复的：内容完全相同只计一次，内容不同判冲突、不导入；
+     * 3. 已入库的行：新表单价、成本为空时保留原值（可能是手工补录的），有变化记「更新」并列出改了哪些字段，入库时覆盖并记修改前后的值；
+     * 4. 新行入库时每 500 行批量插入，客户资料单独插进 ship_line_contacts。
+     *
+     * @param  array<int, array<string, mixed>>  $chunk
+     */
     private function processChunk(array $chunk, ShippingRunContext $ctx, ImportBatch $batch, bool $write, ?callable $progress = null): void
     {
         $keys = [];
@@ -452,6 +465,8 @@ class ShippingImporter
     }
 
     /**
+     * 比较已入库的行和新行，返回有变化的字段（不比较位置、母单号等派生字段，见 IGNORE_IN_COMPARE）；客户资料有变化时多返回一个 contact。
+     *
      * @param  array<string, mixed>  $line
      * @param  array<string, mixed>|null  $contact
      * @return array<int, string> 变化的字段
@@ -476,6 +491,8 @@ class ShippingImporter
     }
 
     /**
+     * 用新行覆盖已入库的行：只写有变化的字段，记下修改前后的值（含客户资料）到 record_changes，撤销时靠它恢复。
+     *
      * @param  array<string, mixed>  $line
      * @param  array<string, mixed>|null  $contact
      * @param  array<int, string>  $diff
@@ -512,6 +529,8 @@ class ShippingImporter
     }
 
     /**
+     * 把一行转成可比较的形式：去掉不参与比较的字段，其余字段统一格式（见 cmp）。
+     *
      * @param  array<string, mixed>  $line
      * @return array<string, mixed>
      */
@@ -528,6 +547,7 @@ class ShippingImporter
         return $out;
     }
 
+    /** 把一个值转成统一的比较格式：空值为 null，日期取 Y-m-d，布尔值为 1/0，数字去掉多余的 0（1.50 和 1.5 算相同）。 */
     private static function cmp(mixed $v): ?string
     {
         if ($v === null || $v === '') {
@@ -549,6 +569,7 @@ class ShippingImporter
         return (string) $v;
     }
 
+    /** 差异提示里显示的值：行类别显示中文名，空值显示「空」。 */
     private static function show(mixed $v, string $field): string
     {
         $c = self::cmp($v);
@@ -559,12 +580,17 @@ class ShippingImporter
         return $c ?? '空';
     }
 
+    /** 空字符串转成 null。 */
     private static function nullIfBlank(string $s): ?string
     {
         return $s === '' ? null : $s;
     }
 
-    /** @param array<int, array<string, mixed>> $problems */
+    /**
+     * 把问题行写进 import_rows（先清掉这个批次上次预览的），每 1000 行批量插入；原因最多 1000 字，定位信息最多 200 字。
+     *
+     * @param  array<int, array<string, mixed>>  $problems
+     */
     private function storeProblemRows(ImportBatch $batch, array $problems): void
     {
         $batch->rows()->delete();
@@ -581,6 +607,7 @@ class ShippingImporter
         }
     }
 
+    /** 最多保存多少条问题行（MAX_PROBLEM_ROWS），超过的只计数不保存，防止表被撑大。 */
     public static function maxProblemRows(): int
     {
         return self::MAX_PROBLEM_ROWS;

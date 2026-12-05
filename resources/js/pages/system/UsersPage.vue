@@ -185,13 +185,16 @@ const ScopeCell = defineComponent({
     },
 });
 
+/** 用户列表和表单选项（角色、店铺、仓库、分公司），以及是否正在加载、列表上方的筛选条件。 */
 const users = ref<UserRow[]>([]);
 const options = reactive({ roles: [] as string[], stores: [] as StoreOption[], warehouses: [] as WarehouseOption[], branches: [] as string[] });
 const loading = ref(true);
 const filter = reactive({ q: '', branch: '', role: '', status: '' });
 
+/** 分公司选项：武汉、深圳，加上已有用户里出现过的。 */
 const branches = computed(() => Array.from(new Set(['武汉', '深圳', ...options.branches])));
 
+/** 用户状态标签：停用、已锁定到几点、待改初始密码、启用（按这个顺序判断）。 */
 function status(u: UserRow): { text: string; type: string } {
     if (!u.is_active) return { text: '停用', type: 'mute' };
     if (u.locked_until) return { text: `已锁定至 ${u.locked_until.slice(11)}`, type: 'bad' };
@@ -199,6 +202,7 @@ function status(u: UserRow): { text: string; type: string } {
     return { text: '启用', type: 'good' };
 }
 
+/** 按筛选条件过滤后的列表（在页面里过滤，不再请求接口）。 */
 const list = computed(() => {
     const kw = filter.q.trim().toLowerCase();
     return users.value.filter((u) => (!kw || u.username.toLowerCase().includes(kw) || u.name.toLowerCase().includes(kw))
@@ -211,11 +215,14 @@ const list = computed(() => {
             || (filter.status === '待改初始密码' && u.must_change_password)));
 });
 
+/** 这个用户是不是系统管理员。 */
 const isAdminUser = (u: UserRow) => u.roles.includes(ADMIN_ROLE);
 /** 系统管理员的账号只有系统管理员能编辑、停用、重置密码（接口也会拦） */
 const canTouch = (u: UserRow) => !isAdminUser(u) || auth.isAdmin;
+/** 按 ID 找用户。 */
 const byId = (id: number) => users.value.find((u) => u.id === id);
 
+/** 读用户列表和表单选项。 */
 async function load() {
     try {
         const [u, o] = await Promise.all([http.get<UserRow[]>('/admin/users'), http.get('/admin/users/options')]);
@@ -234,6 +241,7 @@ const drawer = ref(false);
 const editing = ref<UserRow | null>(null);
 const saving = ref(false);
 const formError = ref('');
+/** 空表单（新建用户用）。 */
 const blank = () => ({
     username: '', name: '', branch: '', roles: [] as string[],
     all_stores: false, store_ids: [] as number[], all_warehouses: false, warehouse_ids: [] as number[],
@@ -251,6 +259,7 @@ const filterRoles = computed(() => Array.from(new Set([...options.roles, ...user
 const storeChoices = computed(() => options.stores.filter((s) => s.is_active || form.store_ids.includes(s.id)));
 const warehouseChoices = computed(() => options.warehouses.filter((w) => w.is_active || form.warehouse_ids.includes(w.id)));
 
+/** 打开抽屉：传 ID 是编辑，传 null 是新建。 */
 function openEdit(id: number | null) {
     const u = id ? byId(id) : null;
     editing.value = u ?? null;
@@ -262,6 +271,10 @@ function openEdit(id: number | null) {
     drawer.value = true;
 }
 
+/**
+ * 保存：先在页面上检查账号和姓名；编辑自己时只提交姓名；
+ * 新建成功后弹出一次性初始密码。接口的报错显示在抽屉里。
+ */
 async function save() {
     formError.value = '';
     const username = form.username.trim();
@@ -301,6 +314,7 @@ async function save() {
 // ---------- 重置密码 / 停用 / 启用 ----------
 const once = ref<{ title: string; who: string; password: string } | null>(null);
 
+/** 重置密码：确认后生成新的初始密码并弹出显示。 */
 async function resetPassword(id: number) {
     const u = byId(id);
     if (!u) return;
@@ -318,6 +332,7 @@ async function resetPassword(id: number) {
     }
 }
 
+/** 停用或启用账号：停用最后一个启用的系统管理员时直接提示不行；其他情况确认后提交。 */
 async function toggleActive(id: number) {
     const u = byId(id);
     if (!u) return;

@@ -9,6 +9,13 @@ use DateTimeInterface;
 final class ExcelDate
 {
     /**
+     * 解析一个日期单元格，返回 [日期, 日期后面的附注]：
+     * - 日期单元格直接取日期；
+     * - 数字在 20000～80000 之间按 Excel 日期序号算（约 1954～2119 年），其他数字认不出；
+     * - 文本认「年 分隔 月 分隔 日」，分隔可以是 / - . 或 年月日，后面多出的文字作为附注（如「2026/12/1-replace」的附注是 replace）；
+     * - 不是真实日期（如 2/30）或认不出时返回 [null, '']。
+     * 注意：需求说明 v1.10 3.4 对商品「上架日期」另有规定（8 位整数如 20250618 按年月日解析，「2025年6月18日」判失败），做商品导入时另写。
+     *
      * @return array{0: CarbonImmutable|null, 1: string} [日期, 日期后面的附注]
      */
     public static function parse(mixed $value, bool $date1904 = false): array

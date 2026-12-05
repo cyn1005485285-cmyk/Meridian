@@ -39,6 +39,7 @@ class LineClassifier
     /** @var array<int, string> */
     private array $blankTracking;
 
+    /** 一次性读入店铺的平台写法、发货表仓库写法，以及系统参数里的补发、送测、非真实发货关键字和物流单号空值写法，之后逐行判断时不再查库。 */
     public function __construct(SettingsService $settings)
     {
         foreach (StoreLabel::query()->get() as $l) {
@@ -113,11 +114,13 @@ class LineClassifier
         return ['name' => $raw, 'real' => true, 'known' => false];
     }
 
+    /** 标记列（如 C 列）的值是不是「待确认订单」这类非真实发货标记（不区分大小写和多余空格）。 */
     public function isNotShippedMark(string $mark): bool
     {
         return $mark !== '' && in_array(Normalize::key($mark), $this->notShippedMarks, true);
     }
 
+    /** 物流单号：去掉多余空格；空的、或是系统参数里当作空的写法（如 0、/）时返回 null。 */
     public function tracking(string $raw): ?string
     {
         $raw = Normalize::squish($raw);

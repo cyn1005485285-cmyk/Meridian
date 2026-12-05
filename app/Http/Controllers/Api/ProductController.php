@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** 商品清单：公司 SKU 档案（发货表、库存表的 SKU 必须在这里） */
 class ProductController extends Controller
 {
+    /** 商品清单列表：按 SKU 或名称搜索，按类别、等级、状态筛选，分页；同时返回这三项的可选值给下拉。 */
     public function index(Request $request): JsonResponse
     {
         $q = Product::query();
@@ -40,6 +41,7 @@ class ProductController extends Controller
         ]);
     }
 
+    /** 新建商品（权限点 products.manage），记操作日志。 */
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request, null);
@@ -49,6 +51,7 @@ class ProductController extends Controller
         return response()->json($product, 201);
     }
 
+    /** 编辑商品（权限点 products.manage）：公司 SKU 不能改；修改前后的值记进 record_changes，再记操作日志。 */
     public function update(Request $request, Product $product): JsonResponse
     {
         $data = $this->validated($request, $product);
@@ -62,6 +65,7 @@ class ProductController extends Controller
         return response()->json($product);
     }
 
+    /** 下载商品清单导入模板（表头加一行示例）。v0.1.0 的模板；v1 起按需求说明第四节的 24 列模板，恢复时更换。 */
     public function template(): StreamedResponse
     {
         return response()->streamDownload(function () {
@@ -73,7 +77,11 @@ class ProductController extends Controller
         }, '商品清单模板.xlsx');
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 校验商品表单：公司 SKU 新建时必填、不能重复；提前期、安全天数是 0～3650 的整数，留空就用系统默认值。
+     *
+     * @return array<string, mixed>
+     */
     private function validated(Request $request, ?Product $product): array
     {
         return $request->validate([

@@ -1,3 +1,5 @@
+# GitHub 自动检查：每次推送和提交 PR 时，在临时环境里跑代码格式、静态检查、PHPUnit 和前端构建，
+# 和本机提交前要跑的检查一致（见 CLAUDE.md）。这里的数据库账号密码只在临时容器里用。
 name: 自动检查
 
 on:
@@ -7,6 +9,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # 测试用的 MySQL 8.4（库名 meridian_test，和 phpunit.xml 一致）
     services:
       mysql:
         image: mysql:8.4

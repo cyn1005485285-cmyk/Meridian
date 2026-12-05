@@ -1,3 +1,4 @@
+<!-- 侧栏和登录页左上角的 MERIDIAN 标志（规划包样式） -->
 <template>
     <div class="brand">
         <div class="brand-mark" aria-hidden="true">

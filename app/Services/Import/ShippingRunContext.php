@@ -44,6 +44,8 @@ class ShippingRunContext
     private array $changes = ['new' => ['rows' => 0, 'qty' => 0], 'update' => ['rows' => 0, 'qty' => 0]];
 
     /**
+     * 传入行分类器、商品清单（大写 SKU => 原写法）和本人授权的店铺 ID。
+     *
      * @param  array<string, string>  $products
      * @param  array<int, int>  $scopeStoreIds  店铺 ID => 任意值
      */
@@ -53,6 +55,7 @@ class ShippingRunContext
         public array $scopeStoreIds,
     ) {}
 
+    /** 给某个清单里的某个值计数，如 unknown_labels（没登记的平台写法）、missing_skus（不在商品清单的 SKU）。 */
     public function count(string $list, string $value): void
     {
         $this->lists[$list][$value] = ($this->lists[$list][$value] ?? 0) + 1;
@@ -75,7 +78,12 @@ class ShippingRunContext
         }
     }
 
-    /** @param array<string, mixed> $r 通过校验的行：new / update / same */
+    /**
+     * 统计一行通过校验的行（新增 / 更新 / 无变化）：按状态、行类别计行数件数，统计待补录单价和成本；
+     * 「更新」的行也放进问题行列表，方便在预览里核对改了什么。只有正常发货行计入订单数和按日期、店铺的汇总。
+     *
+     * @param  array<string, mixed>  $r  通过校验的行：new / update / same
+     */
     public function addValid(array $r): void
     {
         $status = $r['status'];
@@ -114,7 +122,11 @@ class ShippingRunContext
         $this->byStore[$s]['orders'][$orderId] = true;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 处理完后汇总成预览统计：各类别行数件数、有效（正常发货）行数件数和订单数、按日期和店铺的汇总、日期范围，以及各种问题清单（按出现次数从多到少）。
+     *
+     * @return array<string, mixed>
+     */
     public function finish(): array
     {
         ksort($this->byDate);

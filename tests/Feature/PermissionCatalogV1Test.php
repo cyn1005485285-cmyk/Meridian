@@ -12,6 +12,7 @@ use Tests\TestCase;
 /** 权限点和内置角色初始权限按需求说明 2.1（v1 起；v1.6 新增 products.launch_date） */
 class PermissionCatalogV1Test extends TestCase
 {
+    /** 权限点清单和需求说明 2.1 一致：共 22 个，含 v1 新增的几个和 v1.6 的 products.launch_date，不含已去掉的 batches.revoke_all、admin.roles。 */
     public function test_catalog_matches_v1(): void
     {
         $this->assertCount(22, Permissions::keys());
@@ -23,6 +24,7 @@ class PermissionCatalogV1Test extends TestCase
         $this->assertStringNotContainsString('姓名', Permissions::ALL['orders.customer'][1]);
     }
 
+    /** 新装的库：内置角色的初始权限和 Permissions::ROLES 一致，系统管理员拥有全部权限点。 */
     public function test_fresh_install_gets_v1_role_defaults(): void
     {
         foreach (Permissions::ROLES as $name => $perms) {
@@ -34,6 +36,7 @@ class PermissionCatalogV1Test extends TestCase
         $this->assertEqualsCanonicalizing(Permissions::keys(), Role::findByName(Permissions::ROLE_ADMIN)->permissions->pluck('name')->all());
     }
 
+    /** 从 v1 之前的库升级：迁移给内置角色补上 v1 新增的权限，管理员做过的增减保留，去掉的权限点被删除。 */
     public function test_upgrade_adds_v1_defaults_and_keeps_admin_adjustments(): void
     {
         // 模拟升级前的库：内置角色是旧的初始权限，管理员还给销售运营多勾了 admin.fx、去掉了 dashboard.view
@@ -61,6 +64,7 @@ class PermissionCatalogV1Test extends TestCase
         $this->assertNull(Permission::query()->where('name', 'batches.revoke_all')->first());
     }
 
+    /** 「修改上架日期」默认给系统管理员、销售运营、物流，财务和只读没有。 */
     public function test_launch_date_defaults_v1_6(): void
     {
         $this->assertSame(['商品', '修改上架日期（只能改这一个字段）'], Permissions::ALL['products.launch_date']);
@@ -73,6 +77,7 @@ class PermissionCatalogV1Test extends TestCase
         }
     }
 
+    /** 从 v0.6.0 的库升级：销售运营、物流补上「修改上架日期」，管理员做过的调整保留，其他角色不变；迁移重复执行不会重复添加。 */
     public function test_upgrade_from_v0_6_adds_launch_date_and_keeps_admin_adjustments(): void
     {
         // 模拟 v0.6.0 的库：还没有 products.launch_date；管理员给物流去掉了 sales.export，给财务多勾了 products.manage

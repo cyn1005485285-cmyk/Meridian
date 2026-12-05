@@ -13,6 +13,10 @@ use Illuminate\Http\Request;
 /** 库存：当前快照（或指定历史快照），按仓库授权 */
 class StockController extends Controller
 {
+    /**
+     * 库存列表：默认取最新一份快照，也可指定历史快照。只含本人授权的仓库；
+     * 每个 SKU 给出各仓数量、海外仓合计和全部合计，表尾合计一起返回；可隐藏合计为 0 的 SKU。按合计从大到小排。
+     */
     public function index(Request $request, SalesAnalytics $analytics): JsonResponse
     {
         $request->validate(['snapshot_id' => 'nullable|integer', 'kind' => 'nullable|in:overseas,platform']);
@@ -51,6 +55,7 @@ class StockController extends Controller
         return response()->json(['snapshot' => $stock['snapshot'], 'warehouses' => $stock['warehouses'], 'rows' => $rows, 'totals' => $totals]);
     }
 
+    /** 最近 100 份库存快照的列表（日期、来源、SKU 数、来自哪个导入批次），给页面切换查看历史快照。 */
     public function snapshots(): JsonResponse
     {
         return response()->json(StockSnapshot::query()->orderByDesc('id')->limit(100)

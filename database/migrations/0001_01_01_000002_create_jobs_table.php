@@ -4,13 +4,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 后台任务队列表（Laravel 自带）：一期队列存在数据库里，不依赖 Redis。
+ */
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
+    /** 建任务队列、批量任务、失败任务三张表。 */
     public function up(): void
     {
+        // 表 jobs：后台任务队列：大文件的预览、入库在这里排队，由 queue:work 执行
         Schema::create('jobs', function (Blueprint $table) {
             $table->id();
             $table->string('queue')->index();
@@ -21,6 +23,7 @@ return new class extends Migration
             $table->unsignedInteger('created_at');
         });
 
+        // 表 job_batches：Laravel 自带的批量任务表（目前没有用到）
         Schema::create('job_batches', function (Blueprint $table) {
             $table->string('id')->primary();
             $table->string('name');
@@ -34,6 +37,7 @@ return new class extends Migration
             $table->integer('finished_at')->nullable();
         });
 
+        // 表 failed_jobs：执行失败的后台任务，留作排查
         Schema::create('failed_jobs', function (Blueprint $table) {
             $table->id();
             $table->string('uuid')->unique();
@@ -47,9 +51,7 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
+    /** 回滚：删掉这三张表。 */
     public function down(): void
     {
         Schema::dropIfExists('jobs');

@@ -12,6 +12,7 @@ use Tests\TestCase;
 /** 角色与权限只有系统管理员能查看和修改（用户 2026-12-03 确认），admin.roles 不再是可分配的权限点 */
 class RolesAdminOnlyTest extends TestCase
 {
+    /** 就算给自定义角色勾上全部权限点，不是系统管理员也打不开「角色与权限」（接口 403）。 */
     public function test_non_admin_with_every_permission_still_cannot_open_roles(): void
     {
         $role = Role::create(['name' => '全能运营', 'guard_name' => 'web']);
@@ -34,6 +35,7 @@ class RolesAdminOnlyTest extends TestCase
         $this->getJson('/api/admin/roles')->assertOk();
     }
 
+    /** 「角色与权限」(admin.roles) 不再是权限点：不能分配给角色，提交时给出中文提示。 */
     public function test_admin_roles_is_no_longer_a_permission_point(): void
     {
         $this->assertNotContains('admin.roles', Permissions::keys());

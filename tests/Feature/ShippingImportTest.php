@@ -11,6 +11,7 @@ use Tests\TestCase;
 /** 发货情况表导入：口径、覆盖、撤销、权限（数据全部虚构） */
 class ShippingImportTest extends TestCase
 {
+    /** 一份虚构的发货表：覆盖 OS/HD、Temu、WF-MR、Lowes 等店铺的单号形态，以及补发、送测、非真实发货、客户名为空等情况。 */
     private function rows(): array
     {
         $r = fn (array $o) => XlsxFixture::ship($o);
@@ -50,11 +51,13 @@ class ShippingImportTest extends TestCase
         ];
     }
 
+    /** 以发货表的种类上传一个现场生成的 xlsx。 */
     private function upload(array $sheets, string $name = '12.1发货情况表.xlsx')
     {
         return $this->postJson('/api/imports', ['kind' => 'shipping', 'file' => XlsxFixture::upload($sheets, $name)]);
     }
 
+    /** 预览和入库按口径统计：只有正常发货行计入出库、动销和下单数，订单数按店铺计单规则算，其他类别只保留记录。 */
     public function test_preview_and_commit_follow_business_rules(): void
     {
         $this->makeProducts(['SKU-A', 'SKU-B']);
@@ -87,6 +90,7 @@ class ShippingImportTest extends TestCase
         $this->assertSame(15, $sum->json('totals.qty'));
     }
 
+    /** 重复上传：没变的行记「无变化」，变了的以最新上传为准并列出改了什么；撤销后恢复旧值（v0.1.0 的撤销功能）。 */
     public function test_reupload_marks_unchanged_and_latest_wins_then_revoke_restores(): void
     {
         $this->makeProducts(['SKU-A', 'SKU-B']);
@@ -116,6 +120,7 @@ class ShippingImportTest extends TestCase
         $this->assertSame(0, ShipLine::query()->count());
     }
 
+    /** 后一次上传单价为空时，保留之前补录的单价。 */
     public function test_blank_price_in_later_upload_keeps_filled_price(): void
     {
         $this->makeProducts(['SKU-A']);
@@ -136,6 +141,7 @@ class ShippingImportTest extends TestCase
         $this->assertSame('1ZNEW', $line->tracking_no);
     }
 
+    /** 同一文件里完全相同的行只计一次、内容不同的判冲突；完全相同的文件已完整导入过时拦截重复上传。 */
     public function test_duplicate_rows_in_file_and_duplicate_file_rule(): void
     {
         $this->makeProducts(['SKU-A']);
@@ -157,6 +163,7 @@ class ShippingImportTest extends TestCase
             ->assertStatus(422)->assertJsonPath('reason', 'duplicate_file');
     }
 
+    /** 运营只能导入自己授权店铺的行，其他店铺的行标「无权限」、不入库。 */
     public function test_operator_can_only_import_authorized_stores(): void
     {
         $this->makeProducts(['SKU-A']);
@@ -176,6 +183,7 @@ class ShippingImportTest extends TestCase
         $this->postJson('/api/imports', ['kind' => 'shipping', 'file' => XlsxFixture::upload(['12.1' => [XlsxFixture::SHIP_HEADER]])])->assertForbidden();
     }
 
+    /** 找不到发货表表头的文件：预览失败，提示没有找到发货情况表的业务页，批次留着可以放弃。（旧版 .xls 的提示在 SpreadsheetReader 里，这里没测。） */
     public function test_old_xls_and_missing_headers_are_rejected(): void
     {
         $this->actingAs($this->makeUser());

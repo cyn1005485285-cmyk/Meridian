@@ -20,19 +20,26 @@ class DataScope
     /** @var array<int, int>|null */
     private ?array $warehouseIds = null;
 
+    /** 为某个用户建数据范围；店铺、仓库 ID 第一次用到时才查库，之后缓存在对象里。 */
     public function __construct(private readonly User $user) {}
 
+    /** 为某个用户建数据范围（DataScope::for($user) 的写法更好读）。 */
     public static function for(User $user): self
     {
         return new self($user);
     }
 
+    /** 这个数据范围属于哪个用户。 */
     public function user(): User
     {
         return $this->user;
     }
 
-    /** @return array<int, int> */
+    /**
+     * 本人能看的店铺 ID：「全部店铺」时是所有店铺（含以后新增的），否则是授权的店铺。
+     *
+     * @return array<int, int>
+     */
     public function storeIds(): array
     {
         return $this->storeIds ??= $this->user->all_stores
@@ -40,7 +47,11 @@ class DataScope
             : $this->user->stores()->orderBy('stores.id')->pluck('stores.id')->all();
     }
 
-    /** @return array<int, int> */
+    /**
+     * 本人能看的仓库 ID：「全部仓库」时是所有仓库（含以后新增的），否则是授权的仓库。
+     *
+     * @return array<int, int>
+     */
     public function warehouseIds(): array
     {
         return $this->warehouseIds ??= $this->user->all_warehouses
@@ -48,6 +59,7 @@ class DataScope
             : $this->user->warehouses()->orderBy('warehouses.id')->pluck('warehouses.id')->all();
     }
 
+    /** 某个店铺在不在本人的授权范围内。 */
     public function canStore(int $storeId): bool
     {
         return in_array($storeId, $this->storeIds(), true);

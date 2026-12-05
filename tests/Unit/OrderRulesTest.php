@@ -10,7 +10,11 @@ use PHPUnit\Framework\TestCase;
 /** 计单规则：单号沿用各平台真实的格式，号码和客户名都是虚构的 */
 class OrderRulesTest extends TestCase
 {
-    /** @return array<string, array{0: string, 1: string, 2: string}> */
+    /**
+     * 各店铺单号形态 → 母单号的对照表（单号都是虚构的，形态和真实单号一致）。
+     *
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
     public static function parents(): array
     {
         return [
@@ -32,29 +36,34 @@ class OrderRulesTest extends TestCase
         ];
     }
 
+    /** 按店铺计单规则算母单号，逐个核对 parents 里的例子。 */
     #[DataProvider('parents')]
     public function test_parent_no(string $orderNo, string $rule, string $expected): void
     {
         $this->assertSame($expected, OrderRules::parentNo($orderNo, $rule));
     }
 
+    /** OS 店铺同一母单、同一客户的多个子单算一个订单。 */
     public function test_os_children_with_same_customer_are_one_order(): void
     {
         $keys = array_map(fn ($n) => OrderRules::orderKey(OrderRules::parentNo("900100001-$n", Store::RULE_LAST_DASH), 'Test Buyer'), range(1, 6));
         $this->assertCount(1, array_unique($keys));
     }
 
+    /** 同一母单、不同客户算不同的订单。 */
     public function test_same_parent_different_customer_is_different_order(): void
     {
         $this->assertNotSame(OrderRules::orderKey('P1', '客户甲'), OrderRules::orderKey('P1', '客户乙'));
     }
 
+    /** 客户名比较时不区分大小写、忽略首尾和多余的空格。 */
     public function test_customer_name_is_compared_loosely(): void
     {
         $this->assertSame(OrderRules::orderKey('P1', 'Test  Buyer '), OrderRules::orderKey('P1', 'test buyer'));
         $this->assertSame(OrderRules::orderKey('P1', null), OrderRules::orderKey('P1', ''));
     }
 
+    /** WF-MR 的 -1/-2、Lowes 的 -A/-B 不截断，每个单号各算一单。 */
     public function test_wf_and_lowes_suffixes_count_separately(): void
     {
         $wf = array_map(fn ($n) => OrderRules::orderKey(OrderRules::parentNo("CS000000001-$n", Store::RULE_STRIP_CX), 'Buyer K'), [1, 2, 3]);
@@ -63,6 +72,7 @@ class OrderRulesTest extends TestCase
         $this->assertCount(2, array_unique($lowes));
     }
 
+    /** 出库行唯一键由店铺、完整订单号、客户名共同决定，任何一项不同就是不同的行。 */
     public function test_line_key_includes_store_order_and_customer(): void
     {
         $this->assertNotSame(OrderRules::lineKey(1, 'A-1', 'x'), OrderRules::lineKey(2, 'A-1', 'x'));

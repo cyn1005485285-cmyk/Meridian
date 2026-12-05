@@ -36,9 +36,11 @@ withDefaults(defineProps<{
 }>(), { mode: 'drawer', eyebrow: '', sub: '', wide: false, lg: false });
 const emit = defineEmits<{ close: [] }>();
 
+/** 打开动画用：挂载后下一帧再加 open 类，让抽屉滑入。 */
 const open = ref(false);
 const id = Symbol('overlay');
 
+/** 按 Esc 时，只有最上面一层抽屉或弹窗关闭。 */
 function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape' && stack[stack.length - 1] === id) emit('close');
 }

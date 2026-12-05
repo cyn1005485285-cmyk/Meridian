@@ -14,6 +14,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureSystemAdmin
 {
+    /** 不是系统管理员就抛 403，提示里带上功能名（路由上写作 admin:角色与权限）。 */
     public function handle(Request $request, Closure $next, string $feature = '这个功能'): Response
     {
         if (! $request->user()?->hasRole(Permissions::ROLE_ADMIN)) {

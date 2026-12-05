@@ -4,10 +4,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 用户、第三方登录身份（预留）、登录会话表。
+ */
 return new class extends Migration
 {
+    /** 建用户、第三方身份、会话三张表。 */
     public function up(): void
     {
+        // 表 users：用户：账号、姓名、分公司、启用状态、首次改密标记、全部店铺/仓库开关、登录失败次数和锁定时间
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('username', 50)->unique()->comment('登录账号');
@@ -36,6 +41,7 @@ return new class extends Migration
             $table->unique(['provider', 'provider_user_id']);
         });
 
+        // 表 sessions：登录会话（Session 存数据库，不依赖 Redis）
         Schema::create('sessions', function (Blueprint $table) {
             $table->string('id')->primary();
             $table->foreignId('user_id')->nullable()->index();
@@ -46,6 +52,7 @@ return new class extends Migration
         });
     }
 
+    /** 回滚：删掉这三张表。 */
     public function down(): void
     {
         Schema::dropIfExists('sessions');

@@ -24,8 +24,10 @@ import { useAuth } from '@/stores/auth';
 
 /** 欢迎页（需求说明 v1.1 3.11，D-欢迎页）：登录后一个能进的页面都没有时进这里，不在菜单里 */
 const auth = useAuth();
+/** 当前登录用户。 */
 const user = computed(() => auth.user);
 
+/** 可见店铺、仓库的显示：全部、逐个列出，或「无」。 */
 const ScopeText = defineComponent({
     props: { all: { type: Boolean, required: true }, list: { type: Array as () => string[], required: true }, label: { type: String, required: true } },
     setup(p) {

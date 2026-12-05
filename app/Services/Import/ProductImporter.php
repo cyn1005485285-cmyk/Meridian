@@ -36,7 +36,13 @@ class ProductImporter
 
     private const MAX_LEN = ['name' => 200, 'category' => 60, 'tier' => 30, 'status' => 20, 'remark' => 500];
 
-    /** @return array<string, mixed> */
+    /**
+     * 解析商品清单（write = false 是预览，true 是入库）：在可见工作表前 10 行找带「公司SKU」的表头，
+     * 逐行比对：不存在的新建，已有的只更新表里填了值的列，没有变化的记「无变化」；入库时每个新建、更新都记进 record_changes。
+     * （v0.1.0 的模板；v1 起按需求说明第四节的 24 列模板，恢复商品清单时重做。）
+     *
+     * @return array<string, mixed>
+     */
     public function run(ImportBatch $batch, bool $write): array
     {
         $reader = new SpreadsheetReader(Storage::disk('local')->path($batch->stored_path));

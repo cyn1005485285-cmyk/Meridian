@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 /** 页面下拉选项：当前用户可见的店铺、仓库，以及行类别等 */
 class MetaController extends Controller
 {
+    /** 返回页面下拉要用的选项：本人有权限的店铺和仓库（经 DataScope）、发货行类别，以及后台任务（队列）是否在运行、积压几条、多大的文件当场解析。 */
     public function index(Request $request, ImportService $imports): JsonResponse
     {
         $scope = DataScope::for($request->user());

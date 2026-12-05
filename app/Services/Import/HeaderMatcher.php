@@ -8,6 +8,8 @@ use App\Support\Normalize;
 final class HeaderMatcher
 {
     /**
+     * 在给定的几行里找表头：某一行包含全部必需字段的写法就认作表头行，返回行号和各字段所在的列；找不到返回 [null, []]。
+     *
      * @param  array<int, array<int, mixed>>  $rows  行号 => 值
      * @param  array<string, array<int, string>>  $aliases  字段 => 表头写法（会按 Normalize::header 归一）
      * @param  array<int, string>  $required
@@ -41,6 +43,7 @@ final class HeaderMatcher
         return [null, []];
     }
 
+    /** 列下标转成 Excel 列字母：0 → A，25 → Z，26 → AA。提示问题时告诉用户是哪一列。 */
     public static function colLetter(int $idx): string
     {
         $s = '';

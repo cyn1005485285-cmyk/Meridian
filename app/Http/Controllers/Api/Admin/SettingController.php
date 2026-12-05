@@ -11,11 +11,13 @@ use Illuminate\Http\Request;
 /** 系统参数：默认提前期、安全天数、登录锁定、非真实发货关键字等 */
 class SettingController extends Controller
 {
+    /** 读取全部系统参数（没保存过的取默认值，见 SettingsService::DEFAULTS）。 */
     public function show(SettingsService $settings): JsonResponse
     {
         return response()->json($settings->all());
     }
 
+    /** 保存系统参数：只校验并保存提交上来的那几项，记一条操作日志，返回保存后的全部参数。 */
     public function update(Request $request, SettingsService $settings): JsonResponse
     {
         $data = $request->validate([

@@ -15,6 +15,10 @@ use Spatie\Permission\PermissionRegistrar;
 /** 角色与权限点：管理员可以随时调整各角色拥有的功能 */
 class RoleController extends Controller
 {
+    /**
+     * 角色列表和全部权限点（按分组）。系统管理员固定拥有全部权限点；builtin 表示内置角色（不能改名、删除）。
+     * 只有系统管理员能调用（路由上的 admin 中间件）。
+     */
     public function index(): JsonResponse
     {
         $groups = [];
@@ -33,6 +37,7 @@ class RoleController extends Controller
         ]);
     }
 
+    /** 新建自定义角色并勾选权限点，记操作日志。 */
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request, null);
@@ -44,6 +49,10 @@ class RoleController extends Controller
         return response()->json(['id' => $role->id], 201);
     }
 
+    /**
+     * 修改角色：系统管理员角色不能改；内置角色不能改名、只能改权限。
+     * 改名和改权限合成一条操作日志，各段用「；」隔开。
+     */
     public function update(Request $request, Role $role): JsonResponse
     {
         if ($role->name === Permissions::ROLE_ADMIN) {
@@ -69,6 +78,7 @@ class RoleController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** 删除自定义角色：内置角色不能删；还有用户在用时不能删，提示先调整这些用户。 */
     public function destroy(Role $role): JsonResponse
     {
         if (array_key_exists($role->name, Permissions::ROLES)) {
@@ -85,7 +95,11 @@ class RoleController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 校验角色名称和权限点：名称最多 30 字、不能重名；权限点必须在 Permissions::ALL 清单里。
+     *
+     * @return array<string, mixed>
+     */
     private function validated(Request $request, ?Role $role): array
     {
         return $request->validate([
@@ -98,6 +112,7 @@ class RoleController extends Controller
         ], ['name' => '角色名称']);
     }
 
+    /** 清掉 spatie 的权限缓存，让角色权限的修改立刻生效。 */
     private function flush(): void
     {
         app(PermissionRegistrar::class)->forgetCachedPermissions();

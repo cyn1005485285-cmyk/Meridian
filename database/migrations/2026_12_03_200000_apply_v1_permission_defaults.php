@@ -20,6 +20,7 @@ return new class extends Migration
         '财务' => ['orders.customer', 'products.view', 'products.purchase_price'],
     ];
 
+    /** 给已在用的库里的内置角色补上 v1 新增的默认权限（角色不存在就跳过）。 */
     public function up(): void
     {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -35,6 +36,7 @@ return new class extends Migration
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
+    /** 不回退：这是数据调整，回退会去掉管理员之后可能确认过的勾选。 */
     public function down(): void
     {
         // 数据调整，不回退：回退会去掉管理员之后可能确认过的勾选

@@ -127,46 +127,59 @@ import type { PermissionGroup, RoleRow } from '@/types';
 const route = useRoute();
 const router = useRouter();
 
+/** 全部角色和权限点分组（来自 /api/admin/roles）。 */
 const roles = ref<RoleRow[]>([]);
 const groups = ref<PermissionGroup[]>([]);
+/** 权限点总数（页头显示）。 */
 const permCount = computed(() => groups.value.reduce((n, g) => n + g.items.length, 0));
+/** 当前页签：按角色设置（role）或权限总览（matrix），记在网址的 ?tab= 上，刷新后保持。 */
 const tab = computed(() => (route.query.tab === 'matrix' ? 'matrix' : 'role'));
+/** 切换页签（只改网址参数）。 */
 function setTab(t: 'role' | 'matrix') {
     router.replace({ query: t === 'matrix' ? { tab: 'matrix' } : {} });
 }
 
+/** 左侧选中的角色；没选时默认第一个。 */
 const currentId = ref<number | null>(null);
 const current = computed(() => roles.value.find((r) => r.id === currentId.value) ?? roles.value[0] ?? null);
+/** 右侧勾选中的权限（还没保存的草稿），saving 表示正在保存。 */
 const draft = ref<Set<string>>(new Set());
 const saving = ref(false);
 
+/** 草稿和已保存的权限不一样，就算有未保存的修改（系统管理员角色不能改，永远不算）。 */
 const dirty = computed(() => {
     const r = current.value;
     if (!r || r.is_admin) return false;
     return draft.value.size !== r.permissions.length || r.permissions.some((p) => !draft.value.has(p));
 });
 
+/** 某个权限点在右侧是不是勾上的（系统管理员角色全部勾上）。 */
 const has = (key: string) => !!current.value && (current.value.is_admin || draft.value.has(key));
+/** 草稿恢复成当前角色已保存的权限；切换角色时自动调用。 */
 function resetDraft() {
     draft.value = new Set(current.value?.permissions ?? []);
 }
 watch(current, resetDraft);
 
+/** 勾选或取消一个权限点。 */
 function toggle(key: string) {
     const s = new Set(draft.value);
     if (s.has(key)) s.delete(key);
     else s.add(key);
     draft.value = s;
 }
+/** 整组全选或全不选。 */
 function setGroup(g: PermissionGroup, on: boolean) {
     const s = new Set(draft.value);
     g.items.forEach((it) => (on ? s.add(it.key) : s.delete(it.key)));
     draft.value = s;
 }
+/** 撤销未保存的修改。 */
 function undo() {
     resetDraft();
 }
 
+/** 重新读角色和权限点；保存、新建、改名后调用，并保持选中原来的角色。 */
 async function load(keepId?: number) {
     try {
         const { data } = await http.get('/admin/roles');
@@ -190,17 +203,20 @@ async function confirmDiscard(action: '切换' | '离开' = '离开'): Promise<b
         cancelText: '继续编辑', okText: '放弃修改', danger: true,
     });
 }
+/** 点左侧角色切换；有未保存的修改时先确认。 */
 async function pick(id: number) {
     if (id === current.value?.id || !(await confirmDiscard('切换'))) return;
     currentId.value = id;
 }
 onBeforeRouteLeave(() => confirmDiscard());
+/** 有未保存的修改时，刷新或关闭浏览器标签前由浏览器弹出提示。 */
 function onBeforeUnload(e: BeforeUnloadEvent) {
     if (dirty.value) e.preventDefault();
 }
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
+/** 保存当前角色的权限勾选。 */
 async function savePerms() {
     const r = current.value;
     if (!r) return;
@@ -219,13 +235,16 @@ async function savePerms() {
 // ---------- 新建、改名、删除 ----------
 const nameDialog = ref<{ mode: 'new' | 'rename'; value: string; error: string } | null>(null);
 
+/** 打开新建角色弹窗（有未保存的修改时先确认）。 */
 async function openNew() {
     if (await confirmDiscard('切换')) nameDialog.value = { mode: 'new', value: '', error: '' };
 }
+/** 打开改名弹窗（只有自定义角色有这个按钮）。 */
 function openRename() {
     nameDialog.value = { mode: 'rename', value: current.value?.name ?? '', error: '' };
 }
 
+/** 保存新建或改名：新建后切到新角色，改名后保持选中。 */
 async function saveName() {
     const d = nameDialog.value;
     if (!d) return;
@@ -255,6 +274,7 @@ async function saveName() {
     }
 }
 
+/** 删除自定义角色：还有用户在用时只提示不能删；否则确认后删除。 */
 async function removeRole() {
     const r = current.value;
     if (!r) return;

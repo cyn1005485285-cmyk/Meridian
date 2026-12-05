@@ -17,8 +17,16 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * 登录、退出、当前用户信息、修改密码（需求说明 3.9；同域 Session + CSRF，web 守卫）。
+ * 连续输错密码的次数和锁定时长取系统参数 login_max_failures、login_lock_minutes。
+ */
 class AuthController extends Controller
 {
+    /**
+     * 账号密码登录。账号锁定中直接提示锁到几点；密码错时累计失败次数，到上限就锁定并提示；
+     * 其余失败一律提示「账号或密码错误」，不区分账号是否存在。停用的账号不能登录。成功后换新 Session、清零失败次数、记操作日志。
+     */
     public function login(Request $request, SettingsService $settings): JsonResponse
     {
         $data = $request->validate(['username' => 'required|string|max:50', 'password' => 'required|string|max:200']);
@@ -54,11 +62,13 @@ class AuthController extends Controller
         return response()->json($this->profile($user));
     }
 
+    /** 返回当前登录用户的信息（页面刷新后恢复登录状态用）。 */
     public function me(Request $request): JsonResponse
     {
         return response()->json($this->profile($request->user()));
     }
 
+    /** 退出登录：记操作日志，作废 Session 和 CSRF 令牌。 */
     public function logout(Request $request): JsonResponse
     {
         Audit::log('退出登录', $request->user()?->username);
@@ -69,6 +79,10 @@ class AuthController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * 修改自己的密码：要先输对当前密码；新密码至少 8 位、含字母和数字、和当前密码不同。
+     * 改完清掉「首次登录必须改密码」标记。
+     */
     public function changePassword(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -85,7 +99,12 @@ class AuthController extends Controller
         return response()->json($this->profile($user));
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 当前用户信息：角色、权限点（系统管理员给全部）、分公司、可见店铺和仓库个数；
+     * 不是「全部」授权时，再列出店铺编码和仓库名称给欢迎页显示。
+     *
+     * @return array<string, mixed>
+     */
     private function profile(User $user): array
     {
         $scope = DataScope::for($user);

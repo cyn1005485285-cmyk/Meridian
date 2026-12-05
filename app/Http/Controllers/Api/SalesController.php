@@ -12,8 +12,13 @@ use Illuminate\Http\Request;
 /** 订单数与 SKU 销量汇总、动销与补货 */
 class SalesController extends Controller
 {
+    /** 注入销量与补货的计算服务。 */
     public function __construct(private readonly SalesAnalytics $analytics) {}
 
+    /**
+     * 订单数与 SKU 销量汇总。日期默认截止到 SalesAnalytics::defaultCutoff、往前 30 天；范围最多 800 天，防止一次查太多。
+     * 可按店铺、SKU 筛选，店铺只在本人授权范围内（DataScope）。
+     */
     public function summary(Request $request): JsonResponse
     {
         $request->validate(['from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);
@@ -30,6 +35,10 @@ class SalesController extends Controller
         ) + ['coverage' => $this->analytics->coverage()]);
     }
 
+    /**
+     * 动销与补货列表。先按店铺、仓库、仓库类型算出全部 SKU，再按关键字、补货状态筛选；
+     * 状态计数（counts）在按状态筛选之前统计，所以标签上的个数不受当前所选状态影响。
+     */
     public function replenishment(Request $request): JsonResponse
     {
         $request->validate(['cutoff' => 'nullable|date', 'kind' => 'nullable|in:overseas,platform']);

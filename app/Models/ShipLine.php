@@ -9,6 +9,12 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
+ * 发货行（表 ship_lines）：发货情况表里的一行就是一条记录。
+ * 唯一键 line_key = 店铺 + 完整订单号 + 归一后的客户名（OrderRules::lineKey），重复上传时按它覆盖。
+ * order_key 是按店铺计单规则算出的「母单号 + 客户名」，数下单订单数用。
+ * line_type 是行类别：只有正常发货行计入出库、动销和下单数，其他类别只保留记录。
+ * 地址、电话等客户资料单独存在 ship_line_contacts（ShipLineContact），按 orders.customer 权限查看。
+ *
  * @property int $id
  * @property string $line_key
  * @property int $store_id
@@ -60,6 +66,7 @@ class ShipLine extends Model
 
     protected $guarded = ['id'];
 
+    /** 字段类型转换：日期按 Y-m-d；数量是整数；单价、成本是小数；「待补录」标记是布尔值。 */
     protected function casts(): array
     {
         return [
@@ -74,19 +81,31 @@ class ShipLine extends Model
         ];
     }
 
-    /** @return BelongsTo<Store, $this> */
+    /**
+     * 所属店铺。
+     *
+     * @return BelongsTo<Store, $this>
+     */
     public function store(): BelongsTo
     {
         return $this->belongsTo(Store::class);
     }
 
-    /** @return HasOne<ShipLineContact, $this> */
+    /**
+     * 这一行的客户资料（地址、城市、州、邮编、电话）。
+     *
+     * @return HasOne<ShipLineContact, $this>
+     */
     public function contact(): HasOne
     {
         return $this->hasOne(ShipLineContact::class, 'line_id');
     }
 
-    /** @param Builder<ShipLine> $query */
+    /**
+     * 只取正常发货行（计入出库、动销、下单数的行）。用法：ShipLine::query()->effective()。
+     *
+     * @param  Builder<ShipLine>  $query
+     */
     public function scopeEffective(Builder $query): void
     {
         $query->where('line_type', self::TYPE_NORMAL);

@@ -7,6 +7,7 @@
 </template>
 
 <script setup lang="ts">
+/** 没有页面权限时，在框架内容区显示的提示（不跳走，需求说明 v1 3.11）。 */
 import Icon from './ui/Icon.vue';
 import { useAuth } from '@/stores/auth';
 

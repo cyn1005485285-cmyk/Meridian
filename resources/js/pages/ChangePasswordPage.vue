@@ -49,13 +49,16 @@ import type { Profile } from '@/types';
  */
 const auth = useAuth();
 const router = useRouter();
+/** 是不是首次登录、被要求必须改密码（这时只能改密码或退出）。 */
 const forced = computed(() => !!auth.user?.must_change_password);
+/** 表单：当前密码、新密码、确认新密码，错误提示，是否正在提交。 */
 const current = ref('');
 const next = ref('');
 const confirm = ref('');
 const error = ref('');
 const loading = ref(false);
 
+/** 新密码规则逐条检查，页面上实时打勾。 */
 const rules = computed(() => [
     { text: '至少 8 位', ok: next.value.length >= 8 },
     { text: '包含字母', ok: /[A-Za-z]/.test(next.value) },
@@ -63,8 +66,10 @@ const rules = computed(() => [
     { text: '和当前密码不同', ok: !!next.value && next.value !== current.value },
     { text: '两次输入一致', ok: !!next.value && next.value === confirm.value },
 ]);
+/** 当前密码填了、且规则全部满足时才能保存。 */
 const ready = computed(() => !!current.value && rules.value.every((r) => r.ok));
 
+/** 提交修改：成功后更新本地用户信息（去掉必须改密标记），进入首页。 */
 async function save() {
     if (!ready.value) return;
     loading.value = true;
@@ -83,6 +88,7 @@ async function save() {
     }
 }
 
+/** 首次改密时不想改，可以退出登录。 */
 async function logout() {
     await auth.logout();
     await router.replace({ name: 'login' });

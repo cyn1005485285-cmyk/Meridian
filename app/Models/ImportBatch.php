@@ -8,6 +8,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
+ * 导入批次（表 import_batches）：每上传一个文件就是一个批次。
+ * status 依次是 uploaded（已上传）、previewing / previewed（预览中 / 已预览）、committing / committed（入库中 / 已入库），
+ * 另有 discarded（已放弃）、failed（失败）、revoked（已撤销，v0.1.0）。
+ * file_sha256 用来拦截完全相同的文件重复上传；options 是导入选项，sheets 是各页情况，summary 是预览和入库的统计。
+ *
  * @property int $id
  * @property string $kind
  * @property string $status
@@ -45,6 +50,7 @@ class ImportBatch extends Model
         'summary', 'progress', 'error', 'user_id', 'committed_at', 'revoked_at', 'revoked_by',
     ];
 
+    /** 字段类型转换：选项、各页情况、统计存 JSON；时间字段转成日期时间。 */
     protected function casts(): array
     {
         return [
@@ -53,18 +59,27 @@ class ImportBatch extends Model
         ];
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * 上传人。
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return HasMany<ImportRow, $this> */
+    /**
+     * 这个批次的问题行（失败、冲突等，见 ImportRow）。
+     *
+     * @return HasMany<ImportRow, $this>
+     */
     public function rows(): HasMany
     {
         return $this->hasMany(ImportRow::class, 'batch_id');
     }
 
+    /** 文件种类的中文名（发货情况表、可用库存表、商品清单）。 */
     public function kindName(): string
     {
         return self::KIND_NAMES[$this->kind] ?? $this->kind;

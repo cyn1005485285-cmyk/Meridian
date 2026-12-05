@@ -17,6 +17,10 @@ class CreateAdmin extends Command
 
     protected $description = '创建系统管理员账号并生成初始密码';
 
+    /**
+     * 建系统管理员账号：账号已存在就报错退出；生成 14 位随机初始密码，给全部店铺、全部仓库授权，首次登录必须修改。
+     * 指定 --save-to 时把密码追加写进那个本机文件、屏幕上不显示；不指定时只在屏幕上显示这一次。
+     */
     public function handle(): int
     {
         $username = (string) $this->argument('username');

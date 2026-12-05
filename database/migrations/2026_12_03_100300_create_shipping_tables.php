@@ -4,10 +4,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 发货相关表：发货行和它的客户资料（客户资料单独存，单独授权）。
+ */
 return new class extends Migration
 {
+    /** 建发货行和客户资料两张表。 */
     public function up(): void
     {
+        // 表 ship_lines：发货行：发货情况表的每一行；line_key（店铺 + 完整订单号 + 客户名）唯一，order_key 用来数订单
         Schema::create('ship_lines', function (Blueprint $table) {
             $table->id();
             $table->char('line_key', 40)->unique()->comment('sha1(店铺|完整订单号|归一客户名)，同键以最新上传为准');
@@ -51,6 +56,7 @@ return new class extends Migration
             $table->index(['line_type', 'order_date']);
         });
 
+        // 表 ship_line_contacts：发货行的客户资料（地址、城市、州、邮编、电话），和发货行一对一，按 orders.customer 权限查看
         Schema::create('ship_line_contacts', function (Blueprint $table) {
             $table->foreignId('line_id')->primary()->constrained('ship_lines')->cascadeOnDelete();
             $table->string('address1', 300)->nullable();
@@ -62,6 +68,7 @@ return new class extends Migration
         });
     }
 
+    /** 回滚：删掉这两张表。 */
     public function down(): void
     {
         Schema::dropIfExists('ship_line_contacts');

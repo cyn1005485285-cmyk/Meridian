@@ -4,10 +4,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * 导入相关表：导入批次、问题行、数据修改记录。
+ */
 return new class extends Migration
 {
+    /** 建导入相关的三张表。 */
     public function up(): void
     {
+        // 表 import_batches：导入批次：每上传一个文件一条，记文件、哈希（拦截重复文件）、状态、进度、导入选项和统计
         Schema::create('import_batches', function (Blueprint $table) {
             $table->id();
             $table->string('kind', 20)->comment('shipping 发货表 / inventory 库存表 / products 商品清单');
@@ -31,6 +36,7 @@ return new class extends Migration
             $table->index(['kind', 'status']);
         });
 
+        // 表 import_rows：导入的问题行：所在页、行号、状态（失败、冲突等）、字段和原因；只存有问题的行
         Schema::create('import_rows', function (Blueprint $table) {
             $table->id();
             $table->foreignId('batch_id')->constrained('import_batches')->cascadeOnDelete();
@@ -59,6 +65,7 @@ return new class extends Migration
         });
     }
 
+    /** 回滚：删掉这三张表。 */
     public function down(): void
     {
         Schema::dropIfExists('record_changes');

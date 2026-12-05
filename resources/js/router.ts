@@ -1,3 +1,4 @@
+/** 前端路由：登录、改密码两个独立页面，其余页面都在框架（MainLayout）里。 */
 import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-router';
 import { useAuth } from '@/stores/auth';
 

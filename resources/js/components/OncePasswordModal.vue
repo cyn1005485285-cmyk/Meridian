@@ -19,6 +19,7 @@ import { toast } from '@/composables/toast';
 const props = defineProps<{ password: string; who: string; title: string }>();
 const emit = defineEmits<{ close: [] }>();
 
+/** 复制密码：优先用浏览器剪贴板接口；用 http://IP 访问时没有这个接口，退回到选中文字复制，再不行就提示手动复制。 */
 async function copy() {
     try {
         await navigator.clipboard.writeText(props.password);

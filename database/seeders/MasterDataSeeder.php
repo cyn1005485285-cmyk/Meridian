@@ -88,6 +88,11 @@ class MasterDataSeeder extends Seeder
         ['mayson刷单发空包', '刷单空包', false], ['一诺刷单发空包', '刷单空包', false], ['一诺刷单空包', '刷单空包', false],
     ];
 
+    /**
+     * 补初始主数据，已有的不改（firstOrCreate）：
+     * 币种 USD、EUR；店铺（编码以 OS 或 HD 开头的用 last_dash 计单规则，其余用 strip_cx），每个店铺编码同时登记为它的平台写法；
+     * 额外的平台写法（补发、送测等）；11 个仓库（顺序即库存表的列顺序）；发货表仓库写法。
+     */
     public function run(): void
     {
         foreach ([['USD', '美元'], ['EUR', '欧元']] as [$code, $name]) {

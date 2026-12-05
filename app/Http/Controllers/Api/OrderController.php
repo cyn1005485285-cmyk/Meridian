@@ -21,6 +21,10 @@ class OrderController extends Controller
 {
     private const EXPORT_MAX = 200000;
 
+    /**
+     * 订单与出库明细列表（第二批页面）：按筛选条件分页，并给出合计行数、件数和订单数（只数正常行）。
+     * 客户资料、金额按 orders.customer、orders.amount 权限决定返回不返回。
+     */
     public function index(Request $request, Fx $fx): JsonResponse
     {
         $user = $request->user();
@@ -44,6 +48,7 @@ class OrderController extends Controller
         ]);
     }
 
+    /** 一行出库明细的详情：店铺不在授权范围内 403；有 orders.customer 才带地址电话；附带这一行被导入覆盖、手工补录的历史。 */
     public function show(Request $request, ShipLine $line, Fx $fx): JsonResponse
     {
         $user = $request->user();
@@ -60,6 +65,10 @@ class OrderController extends Controller
         return response()->json($data);
     }
 
+    /**
+     * 按当前筛选导出 xlsx（权限点 orders.export），单次最多 EXPORT_MAX 行，超过就提示缩小日期范围。
+     * 分块读库、边读边写，避免一次把几十万行读进内存。没有权限的列不导出。
+     */
     public function export(Request $request, Fx $fx): StreamedResponse
     {
         $user = $request->user();
@@ -122,6 +131,10 @@ class OrderController extends Controller
         ]);
     }
 
+    /**
+     * 补录一行的单价或成本（权限点 orders.fill_amount）：填了哪项就改哪项并去掉「待补录」标记，
+     * 修改前后的值记进 record_changes 和操作日志。店铺不在授权范围内 403。
+     */
     public function fillAmounts(Request $request, ShipLine $line, Fx $fx): JsonResponse
     {
         $user = $request->user();
@@ -151,7 +164,12 @@ class OrderController extends Controller
         return response()->json($this->present($line->load('store:id,code'), $user->can('orders.customer'), true, $fx));
     }
 
-    /** @return Builder<ShipLine> */
+    /**
+     * 订单查询的公共筛选：先经 DataScope 限定授权店铺，再按日期、SKU、行类别、关键字、待补录、导入批次筛选。
+     * 关键字可搜单号、母单号、物流单号、平台 SKU；有 orders.customer 的人还能搜客户名。
+     *
+     * @return Builder<ShipLine>
+     */
     private function filtered(Request $request): Builder
     {
         $scope = DataScope::for($request->user());
@@ -192,7 +210,11 @@ class OrderController extends Controller
         return $q;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * 一行出库明细在接口里的返回格式。没有 orders.customer 时客户名打码；有 orders.amount 才带单价、成本和折算成 USD 的金额（缺汇率时标出来）。
+     *
+     * @return array<string, mixed>
+     */
     private function present(ShipLine $l, bool $canCustomer, bool $canAmount, Fx $fx): array
     {
         $out = [
@@ -236,6 +258,7 @@ class OrderController extends Controller
         return $out;
     }
 
+    /** 客户名打码：只留第一个字，后面用 *** 代替。 */
     private static function mask(?string $name): ?string
     {
         if ($name === null || $name === '') {

@@ -24,9 +24,14 @@ use Illuminate\Support\Facades\DB;
  */
 class SalesAnalytics
 {
+    /** 注入系统参数服务（默认提前期、安全天数等）。 */
     public function __construct(private readonly SettingsService $settings) {}
 
-    /** @return array{start: string|null, end: string|null} 全库正常发货行覆盖的订单日期 */
+    /**
+     * 全库正常发货行覆盖的订单日期范围（最早、最晚），页面据此提示「系统里有哪段时间的数据」，补货判断「历史不足」也用它。
+     *
+     * @return array{start: string|null, end: string|null} 全库正常发货行覆盖的订单日期
+     */
     public function coverage(): array
     {
         $r = DB::table('ship_lines')->where('line_type', ShipLine::TYPE_NORMAL)
@@ -35,6 +40,10 @@ class SalesAnalytics
         return ['start' => $r?->a, 'end' => $r?->b];
     }
 
+    /**
+     * 默认统计截止日：库里正常发货行的最后一个订单日期；库里还没有数据时取今天。
+     * （v0.1.0 的做法；需求说明 v1 起默认是北京时间昨天，D-截止日，恢复业务页时调整。）
+     */
     public function defaultCutoff(): CarbonImmutable
     {
         $end = $this->coverage()['end'];
@@ -42,7 +51,11 @@ class SalesAnalytics
         return $end ? CarbonImmutable::parse($end) : CarbonImmutable::today();
     }
 
-    /** @return array<int, array{0: string, 1: string}> 天数 => [开始, 截止] */
+    /**
+     * 截止日往前 7、15、30、60 天的日期区间（含截止日当天），补货公式按这几段的销量算加权日销。
+     *
+     * @return array<int, array{0: string, 1: string}> 天数 => [开始, 截止]
+     */
     public static function windows(CarbonImmutable $cutoff): array
     {
         $out = [];
@@ -53,6 +66,7 @@ class SalesAnalytics
         return $out;
     }
 
+    /** 向上取整前先保留 6 位小数，去掉浮点尾差，避免本该是整数的结果被多算 1（如 2.4 × 49 算出 117.60000000000001 应得 118，100.00000000001 应得 100）。 */
     public static function ceilClean(float $x): int
     {
         // 去掉浮点尾差：2.4×49 = 117.60000000000001 → 118；100.00000000001 → 100

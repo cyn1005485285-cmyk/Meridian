@@ -60,12 +60,15 @@ import { useAuth } from '@/stores/auth';
 const auth = useAuth();
 const route = useRoute();
 const router = useRouter();
+/** 当前登录用户。 */
 const user = computed(() => auth.user);
 
+/** 侧栏菜单：只显示有权限的页面，整组都没有权限的分组不显示。 */
 const menu = computed(() => MENU
     .map((g) => ({ label: g.label, items: g.items.filter((i) => auth.canOpen({ perm: i.perm, adminOnly: i.adminOnly })) }))
     .filter((g) => g.items.length > 0));
 
+/** 侧栏机构卡片里的店铺、仓库范围：「全部」或「N 个」。 */
 function scopeText(all: boolean | undefined, count: number | undefined): string {
     return all ? '全部' : `${count ?? 0} 个`;
 }
@@ -76,18 +79,22 @@ watch(() => route.fullPath, () => { navOpen.value = false; });
 
 // 右上角用户菜单：点别处收起
 const userMenu = ref(false);
+/** 右上角用户头像区域，用来判断点击是不是落在它外面。 */
 const chip = ref<HTMLElement>();
+/** 点用户菜单以外的地方时收起菜单。 */
 function onDocClick(e: MouseEvent) {
     if (userMenu.value && chip.value && !chip.value.contains(e.target as Node)) userMenu.value = false;
 }
 onMounted(() => document.addEventListener('click', onDocClick));
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick));
 
+/** 用户菜单「修改密码」。 */
 function goPassword() {
     userMenu.value = false;
     router.push({ name: 'change-password' });
 }
 
+/** 用户菜单「退出登录」：退出后回到登录页。 */
 async function logout() {
     userMenu.value = false;
     await auth.logout();

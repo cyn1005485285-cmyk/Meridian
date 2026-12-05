@@ -12,6 +12,7 @@ use Tests\TestCase;
 /** 用户、角色管理的保护规则（测试第一批反馈 B-1、B-2、B-3、B-6，以及 Q-A：系统管理员账号和角色的保护） */
 class UserAdminRulesTest extends TestCase
 {
+    /** 建一个只有「用户管理」权限的自定义角色「账号管理员」，以及拥有这个角色的测试用户。 */
     private function accountAdmin(): User
     {
         $role = Role::create(['name' => '账号管理员', 'guard_name' => 'web']);
@@ -20,6 +21,7 @@ class UserAdminRulesTest extends TestCase
         return $this->makeUser(['账号管理员'], null, null, 'qa_useradmin');
     }
 
+    /** 不是系统管理员的人不能编辑、停用系统管理员的账号，也不能重置其密码（403）。 */
     public function test_non_admin_cannot_edit_deactivate_or_reset_an_admin(): void
     {
         $admin = $this->makeUser(['系统管理员'], null, null, 'only_admin');
@@ -41,6 +43,7 @@ class UserAdminRulesTest extends TestCase
         $this->assertTrue($admin->hasRole('系统管理员'));
     }
 
+    /** 只有系统管理员能分配「系统管理员」角色；非管理员拿到的角色选项里也没有它。 */
     public function test_only_admin_can_assign_the_admin_role(): void
     {
         $ops = $this->makeUser(['只读'], null, null, 'qa_ops2');
@@ -68,6 +71,7 @@ class UserAdminRulesTest extends TestCase
         $this->assertTrue($ops->fresh()->hasRole('系统管理员'));
     }
 
+    /** 任何人都不能改自己的角色、数据授权和分公司，只能改姓名；原样提交不算修改。 */
     public function test_nobody_can_change_own_roles_or_data_scope(): void
     {
         $store = Store::query()->orderBy('id')->first();
@@ -109,6 +113,7 @@ class UserAdminRulesTest extends TestCase
         $this->assertTrue($admin->fresh()->hasRole('系统管理员'));
     }
 
+    /** 只剩一个启用的系统管理员时，仍然可以重新启用被停用的管理员。 */
     public function test_can_reactivate_a_deactivated_admin_when_only_one_active(): void
     {
         $me = $this->makeUser(['系统管理员'], null, null, 'admin1');
@@ -122,6 +127,7 @@ class UserAdminRulesTest extends TestCase
         $this->putJson("/api/admin/users/{$other->id}", ['roles' => ['只读']])->assertOk();
     }
 
+    /** 表单校验失败的提示是中文。 */
     public function test_validation_messages_are_chinese(): void
     {
         $this->actingAs($this->makeUser());
@@ -139,6 +145,7 @@ class UserAdminRulesTest extends TestCase
             ->assertStatus(422)->assertJsonPath('errors.password.0', '新密码至少要包含一个数字。');
     }
 
+    /** 内置角色不能改名；自定义角色改名后原来的权限不变，操作日志里改名和权限写在一条里。 */
     public function test_builtin_role_cannot_be_renamed_and_rename_keeps_permissions(): void
     {
         $this->actingAs($this->makeUser());

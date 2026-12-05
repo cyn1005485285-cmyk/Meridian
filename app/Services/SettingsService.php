@@ -27,7 +27,11 @@ class SettingsService
 
     private const CACHE_KEY = 'meridian.settings';
 
-    /** @return array<string, mixed> */
+    /**
+     * 全部系统参数：库里保存过的值覆盖默认值。从库里读的结果缓存 5 分钟，保存参数时清掉缓存。
+     *
+     * @return array<string, mixed>
+     */
     public function all(): array
     {
         $stored = Cache::remember(self::CACHE_KEY, 300, fn () => Setting::query()->pluck('value', 'key')->all());
@@ -35,17 +39,23 @@ class SettingsService
         return array_merge(self::DEFAULTS, $stored);
     }
 
+    /** 取一个参数；库里和默认值都没有时返回 default。 */
     public function get(string $key, mixed $default = null): mixed
     {
         return $this->all()[$key] ?? $default;
     }
 
+    /** 取一个整数参数（如提前期、锁定分钟数）。 */
     public function int(string $key): int
     {
         return (int) $this->get($key, 0);
     }
 
-    /** @return array<int, string> */
+    /**
+     * 取一个列表参数（如关键字），去掉空项，统一转成字符串。
+     *
+     * @return array<int, string>
+     */
     public function list(string $key): array
     {
         $v = $this->get($key, []);
@@ -53,7 +63,11 @@ class SettingsService
         return array_values(array_filter(array_map('strval', is_array($v) ? $v : []), fn ($s) => $s !== ''));
     }
 
-    /** @param array<string, mixed> $values */
+    /**
+     * 保存参数：只保存 DEFAULTS 里有的键，其他键忽略；记下修改人，清掉缓存让新值立刻生效。
+     *
+     * @param  array<string, mixed>  $values
+     */
     public function put(array $values, ?int $userId = null): void
     {
         foreach ($values as $key => $value) {
