@@ -21,11 +21,12 @@
         <!-- 处理中（含排队） -->
         <Notice v-if="PROCESSING.includes(batch.status)">这个批次在后台处理中（{{ batch.progress }}%），处理完后变成「待确认」或「已完成」。处理中的批次不能放弃。</Notice>
 
-        <!-- 解析失败 -->
+        <!-- 解析失败（v1.14）：只显示失败原因，没有预览；上传人本人、系统管理员可以放弃 -->
         <template v-else-if="batch.status === 'failed'">
-            <Notice type="bad">解析失败：{{ batch.error }}</Notice>
-            <div v-if="batch.can_discard" class="toolbar" style="margin-top: 15px">
-                <button class="btn danger" type="button" @click="discard">放弃这次上传</button>
+            <Notice type="bad">解析失败：{{ (batch.error || '文件读不出来').replace(/[。.]$/, '') }}。这个批次没有预览，不能确认入库；同一个文件改好后可以直接重新上传。</Notice>
+            <div class="toolbar" style="margin-top: 15px">
+                <button v-if="batch.can_discard" class="btn danger" type="button" @click="discard">放弃这次上传</button>
+                <span class="muted tiny">上传人本人或系统管理员可以放弃；不放弃就一直留在导入记录里</span>
             </div>
         </template>
 
@@ -90,11 +91,12 @@ import { KIND_SHORT, PROCESSING, ROW_STATUS } from './shared';
 import type { ImportBatch, ImportRowItem } from '@/types';
 
 /**
- * 批次详情（需求说明 v1.13 3.5，原型「批次详情」）：
+ * 批次详情（需求说明 v1.14 3.5，原型「批次详情」）：
  * - 已完成：统计卡片和问题行（所在页、行号、字段、原值、原因），下载失败文件（发货表：上传人本人或有 orders.customer）、
  *   下载原文件（发货表要 orders.customer）；
  * - 待确认：统计卡片，「打开预览，继续确认」（只有上传人本人）、「放弃这次上传」（上传人本人和系统管理员，先弹窗确认）；
- * - 处理中（含排队）：显示进度，每 2 秒刷新，不能放弃；解析失败：显示原因，可以放弃。
+ * - 处理中（含排队）：显示进度，每 2 秒刷新，不能放弃；
+ * - 解析失败（v1.14）：只显示失败原因，没有预览、不能确认入库；上传人本人和系统管理员可以放弃（弹窗确认），不放弃就一直留着。
  */
 const ROWS_SIZE = 50;
 const route = useRoute();
