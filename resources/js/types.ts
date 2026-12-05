@@ -126,6 +126,8 @@ export interface ProductDetail extends ProductRow {
     created_at: string | null;
     /** 关联 SKU：同一主 SKU 下的其他 SKU 或组装分件（新增、编辑接口不返回） */
     related?: { id: number; sku: string; relation: string; factory: string | null; status: string }[];
+    /** 可售（授权仓）：本人授权仓库的可售数相加；没有库存记录为 null（3.7）。只在详情接口里有。 */
+    stock_available?: number | null;
 }
 
 /** 商品清单列表接口的返回：当前页、总数、统计卡片个数、「最新工厂」下拉选项、提前期和安全天数的默认值。 */
@@ -200,7 +202,15 @@ export interface ImportRowItem {
     field: string | null;
     message: string | null;
     ref: string | null;
-    data: ShipPreviewData & { main?: string | null; raw?: string } | null;
+    data: ShipPreviewData & StockPreviewData & { main?: string | null; raw?: string } | null;
+}
+
+/** 库存表预览一行（3.3「预览页面」表格列）：所属主 SKU、组装信息、有变化的仓库（原值 → 新值）、海外仓合计、全渠道合计。 */
+export interface StockPreviewData {
+    set?: [string, number, number] | null;
+    changes?: { w: number; name: string; from: number; to: number }[];
+    overseas?: number;
+    all?: number;
 }
 
 /** 发货表预览一行的原文（3.2「预览页面」表格列）。 */
@@ -216,4 +226,63 @@ export interface ShipPreviewData {
     cats?: string[];
     cost?: string;
     price?: string;
+}
+
+/** 仓库（库存页的列、筛选选项）。kind：overseas 海外仓、platform 平台仓。 */
+export interface WarehouseInfo {
+    id: number;
+    name: string;
+    kind: 'overseas' | 'platform';
+}
+
+/** 库存页一行（3.7）：公司 SKU、所属主 SKU、组装 [整套, 第几件, 共几件]、各仓可售数、合计、库存更新日期。 */
+export interface StockRow {
+    sku: string;
+    main_sku: string | null;
+    set: [string, number, number] | null;
+    by_wh: Record<string, number>;
+    overseas: number;
+    total: number;
+    updated_on: string;
+}
+
+/** 库存页接口返回：所选仓库、最近更新日期、各行、合计行。 */
+export interface StockList {
+    warehouses: WarehouseInfo[];
+    latest: string | null;
+    rows: StockRow[];
+    totals: { skus: number; by_wh: Record<string, number>; overseas: number; platform: number; total: number };
+}
+
+/** 一条库存变更记录（D-变更记录）：库存日期、批次、导入人、有权限的仓库的「原值 → 新值」。 */
+export interface StockChangeItem {
+    id: number;
+    sku: string;
+    stock_date: string;
+    is_new: boolean;
+    batch_id: number | null;
+    batch_no: string | null;
+    user: string | null;
+    changes: { name: string; from: number; to: number }[];
+}
+
+/** SKU 详情里库存两块的数据（3.14）：各仓可售（组装产品按整套）和库存变更记录。 */
+export interface StockDetail {
+    /** 显示的 SKU：点分件时是整套。 */
+    sku: string;
+    /** 点的是组装分件时：分件 SKU、第几件、共几件。 */
+    part: { sku: string; index: number; total: number } | null;
+    product: { main_sku: string | null; spu: string | null; grade: string | null; status: string; launch_date: string | null; planned: boolean; siblings: string[] };
+    set_sku: string | null;
+    warehouses: WarehouseInfo[];
+    has_record: boolean | null;
+    updated_on: string | null;
+    by_wh: Record<string, number>;
+    set: {
+        missing: boolean;
+        total: number | null;
+        by_wh: Record<string, number>;
+        packs: { total: number; state: 'ok' | 'partial' | 'no_record'; parts: { sku: string; index: number; has_record: boolean; by_wh: Record<string, number> }[] }[];
+    } | null;
+    changes: StockChangeItem[];
 }

@@ -110,19 +110,19 @@ const rowsTotal = ref(0);
 const rowsPage = ref(1);
 const rowsLoading = ref(false);
 
-/** 统计卡片：总行数、新增、更新（库存表叫「有变化」）、无变化、失败、无权限、冲突；商品清单没有无权限、冲突。 */
+/** 统计卡片：总行数、新增、更新（库存表叫「有变化」）、无变化、失败、无权限、冲突；库存表、商品清单没有无权限、冲突。 */
 const kpis = computed<KpiItem[]>(() => {
     const b = batch.value;
     const c = b?.counts ?? {};
-    const keys = b?.kind === 'products' ? ['new', 'update', 'same', 'fail'] : ['new', 'update', 'same', 'fail', 'denied', 'conflict'];
+    const keys = b?.kind === 'shipping' ? ['new', 'update', 'same', 'fail', 'denied', 'conflict'] : ['new', 'update', 'same', 'fail'];
     return [
         { key: 'all', label: '总行数', value: b?.rows ?? keys.reduce((s, k) => s + (c[k] ?? 0), 0) },
         ...keys.map((k) => ({ key: k, label: k === 'update' && b?.kind === 'inventory' ? '有变化' : ROW_STATUS[k][0], value: c[k] ?? 0, cls: ROW_STATUS[k][1] })),
     ];
 });
 
-/** 「打开预览，继续确认」去哪个导入页（库存表的导入页在第一批 ③ 做，先不显示按钮）。 */
-const confirmRoute = computed(() => ({ shipping: 'import-shipping', products: 'import-products' } as Record<string, string>)[batch.value?.kind ?? '']);
+/** 「打开预览，继续确认」去哪个导入页。 */
+const confirmRoute = computed(() => ({ shipping: 'import-shipping', inventory: 'import-inventory', products: 'import-products' } as Record<string, string>)[batch.value?.kind ?? '']);
 
 /** 取批次；处理中的 2 秒后再取一次；已完成的取问题行。 */
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,7 +145,7 @@ async function load() {
     }
 }
 
-/** 取一页问题行（发货表、库存表：失败、无权限、冲突；商品清单：失败）。 */
+/** 取一页问题行（发货表：失败、无权限、冲突；库存表、商品清单：失败）。 */
 async function loadRows(p: number) {
     if (!batch.value) return;
     rowsLoading.value = true;

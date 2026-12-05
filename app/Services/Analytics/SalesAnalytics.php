@@ -4,7 +4,6 @@ namespace App\Services\Analytics;
 
 use App\Models\Product;
 use App\Models\ShipLine;
-use App\Models\StockSnapshot;
 use App\Services\DataScope;
 use App\Services\SettingsService;
 use Carbon\CarbonImmutable;
@@ -198,7 +197,7 @@ class SalesAnalytics
         return ['rows' => $rows, 'meta' => [
             'cutoff' => $cutoff->format('Y-m-d'), 'windows' => $w, 'history_days' => $history, 'coverage' => $coverage,
             'lead_days' => $leadDefault, 'safety_days' => $safetyDefault, 'low_cover_days' => $lowCover,
-            'snapshot' => $stock['snapshot'], 'warehouses' => $stock['warehouses'],
+            'stock_updated_on' => $stock['latest'], 'warehouses' => $stock['warehouses'],
         ]];
     }
 
@@ -256,23 +255,20 @@ class SalesAnalytics
     }
 
     /**
-     * 当前库存快照里各 SKU 的可售数量（限用户可见仓库）。
+     * 当前库存里各 SKU 的可售数量（D-库存覆盖：每个 SKU 最近一次导入覆盖后的值），只含用户有权限、且选中的仓库。
+     * 没有库存记录的 SKU 不在 by_sku 里（D-无库存记录：动销与补货里可售数量显示缺项）；有记录的 SKU 每个仓库都有一行，没填的是 0。
+     * latest 是所有 SKU 里最近的库存更新日期。
      *
      * @param  array<int, int>|null  $warehouseIds
-     * @return array{snapshot: array<string, mixed>|null, warehouses: array<int, array<string, mixed>>, by_sku: array<string, array{total: int, by_wh: array<int, int>}>}
+     * @return array{latest: string|null, warehouses: array<int, array<string, mixed>>, by_sku: array<string, array{total: int, by_wh: array<int, int>}>}
      */
-    public function stockBySku(DataScope $scope, ?array $warehouseIds = null, ?string $kind = null, ?int $snapshotId = null): array
+    public function stockBySku(DataScope $scope, ?array $warehouseIds = null, ?string $kind = null): array
     {
-        $snapshot = $snapshotId ? StockSnapshot::query()->find($snapshotId) : StockSnapshot::current();
         $whs = $scope->warehouses($warehouseIds, $kind);
-        $out = ['snapshot' => null, 'warehouses' => $whs->map(fn ($w) => ['id' => $w->id, 'name' => $w->name, 'kind' => $w->kind])->values()->all(), 'by_sku' => []];
-        if (! $snapshot) {
-            return $out;
-        }
-        $out['snapshot'] = ['id' => $snapshot->id, 'as_of_date' => $snapshot->as_of_date->format('Y-m-d'), 'source' => $snapshot->source,
-            'created_at' => $snapshot->created_at?->format('Y-m-d H:i')];
-        $lines = DB::table('stock_snapshot_lines')->where('snapshot_id', $snapshot->id)
-            ->whereIn('warehouse_id', $whs->pluck('id')->all() ?: [0])->get(['sku', 'warehouse_id', 'qty']);
+        $latest = DB::table('stock_items')->max('updated_on');
+        $out = ['latest' => $latest ? (string) $latest : null,
+            'warehouses' => $whs->map(fn ($w) => ['id' => $w->id, 'name' => $w->name, 'kind' => $w->kind])->values()->all(), 'by_sku' => []];
+        $lines = DB::table('stock_levels')->whereIn('warehouse_id', $whs->pluck('id')->all() ?: [0])->get(['sku', 'warehouse_id', 'qty']);
         foreach ($lines as $l) {
             $o = &$out['by_sku'][$l->sku];
             $o ??= ['total' => 0, 'by_wh' => []];

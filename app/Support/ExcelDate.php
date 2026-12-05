@@ -80,24 +80,4 @@ final class ExcelDate
 
         return CarbonImmutable::create((int) $m[1], (int) $m[2], (int) $m[3]);
     }
-
-    /**
-     * 从文件名猜库存日期，如「12.1可用库存.xlsx」→ 今年 12 月 1 日（若比今天晚则取去年）。
-     */
-    public static function guessFromFilename(string $filename, ?CarbonImmutable $today = null): ?CarbonImmutable
-    {
-        $today ??= CarbonImmutable::today();
-        if (preg_match('/(20\d{2})[.\-_年](\d{1,2})[.\-_月](\d{1,2})/u', $filename, $m)
-            && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
-            return CarbonImmutable::create((int) $m[1], (int) $m[2], (int) $m[3]);
-        }
-        if (preg_match('/(?<!\d)(\d{1,2})[.\-_月](\d{1,2})(?!\d)/u', $filename, $m)
-            && checkdate((int) $m[1], (int) $m[2], $today->year)) {
-            $d = CarbonImmutable::create($today->year, (int) $m[1], (int) $m[2]);
-
-            return $d->greaterThan($today) ? $d->subYear() : $d;
-        }
-
-        return null;
-    }
 }

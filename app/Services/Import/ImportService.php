@@ -7,7 +7,6 @@ use App\Models\ImportBatch;
 use App\Models\User;
 use App\Services\Audit;
 use App\Services\DataScope;
-use App\Support\ExcelDate;
 use App\Support\Permissions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -105,11 +104,8 @@ class ImportService
             $this->assertNotDuplicate($user, $kind, $sha);
         }
         $path = $file->storeAs('imports/'.now()->format('Y/m'), Str::uuid().'.xlsx', 'local');
+        // 库存日期不再从文件名猜：一律是上传当天（北京时间，需求说明 v1.14 3.3），由 InventoryImporter 按批次上传时间算
         $options = [];
-        if ($kind === ImportBatch::KIND_INVENTORY) {
-            $guess = ExcelDate::guessFromFilename($file->getClientOriginalName());
-            $options['as_of_date'] = ($guess ?? now())->format('Y-m-d');
-        }
         $attrs = [
             'kind' => $kind,
             'status' => 'uploaded',
@@ -224,7 +220,7 @@ class ImportService
             $run = function () use ($batch, $user, $write, $progress) {
                 return match ($batch->kind) {
                     ImportBatch::KIND_SHIPPING => app(ShippingImporter::class)->run($batch, DataScope::for($user), $write, $progress),
-                    ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->run($batch, $write),
+                    ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->run($batch, DataScope::for($user), $write, $progress),
                     ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->run($batch, $write),
                     default => throw new ImportProblem('未知的导入类型：'.$batch->kind),
                 };
@@ -300,12 +296,13 @@ class ImportService
             $batch->original_name.'（上传人：'.($batch->user->name ?? $batch->user_id).'）', $by?->id);
     }
 
-    /** 生成失败文件（D-失败文件）写到 path：原表格式，只含问题行，最后加「失败原因」列。发货表、商品清单支持；库存表在第一批 ③ 做。 */
+    /** 生成失败文件（D-失败文件）写到 path：原表格式，只含问题行，最后加「失败原因」列。发货表、库存表、商品清单都支持。 */
     public function writeFailureFile(ImportBatch $batch, string $path): void
     {
         match ($batch->kind) {
             ImportBatch::KIND_SHIPPING => app(ShippingImporter::class)->writeFailureFile($batch, $path),
             ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->writeFailureFile($batch, $path),
+            ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->writeFailureFile($batch, $path),
             default => throw new ImportProblem('这类导入还不能下载失败文件'),
         };
     }

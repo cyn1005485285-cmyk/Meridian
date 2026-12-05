@@ -16,8 +16,8 @@
             <div class="detail-kpis">
                 <div class="detail-kpi"><small>最新工厂</small><strong>{{ p.factory || '—' }}</strong></div>
                 <div class="detail-kpi"><small>等级</small><strong>{{ p.grade || '—' }}</strong></div>
-                <!-- 可售数量要等库存（第一批 ③，3.7 按 SKU 覆盖）做好后接上，现在先显示「—」 -->
-                <div class="detail-kpi"><small>可售（授权仓）</small><strong>—</strong></div>
+                <!-- 本人授权仓库的可售数相加；没有库存记录显示「—」（需求说明 v1.14 3.7，原型同此） -->
+                <div class="detail-kpi"><small>可售（授权仓）</small><strong>{{ p.stock_available == null ? '—' : p.stock_available.toLocaleString('en-US') }}</strong></div>
                 <div class="detail-kpi"><small>提前期 / 安全</small><strong>{{ p.lead_days ?? defaults.lead_days }} / {{ p.safety_days ?? defaults.safety_days }}</strong></div>
             </div>
 

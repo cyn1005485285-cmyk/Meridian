@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Models\RecordChange;
 use App\Services\Audit;
+use App\Services\DataScope;
 use App\Services\Product\ProductRules;
 use App\Services\Product\ProductTemplate;
 use App\Services\SettingsService;
@@ -13,6 +14,7 @@ use App\Support\Normalize;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -66,6 +68,7 @@ class ProductController extends Controller
     /**
      * 商品详情（详情抽屉）：全部字段，加上换算好的英寸、磅、CBM，以及「关联 SKU」：
      * 主 SKU 列出挂在它下面的其他用名和分件；其他用名、分件列出它的主 SKU 和同一主 SKU 下的其他 SKU。
+     * stock_available 是「可售（授权仓）」：这个 SKU 在本人授权仓库的可售数相加；没有库存记录时为 null（显示「—」，原型同此）。
      */
     public function show(Request $request, Product $product): JsonResponse
     {
@@ -78,7 +81,12 @@ class ProductController extends Controller
         $price = $request->user()->can('products.purchase_price');
         $sets = $this->setSkus([$product->sku]);
 
+        $hasStock = DB::table('stock_items')->where('sku', $product->sku)->exists();
+        $available = $hasStock ? (int) DB::table('stock_levels')->where('sku', $product->sku)
+            ->whereIn('warehouse_id', DataScope::for($request->user())->warehouseIds() ?: [0])->sum('qty') : null;
+
         return response()->json($this->present($product, $price, $sets, true) + [
+            'stock_available' => $available,
             'related' => $related->map(fn (Product $r) => [
                 'id' => $r->id, 'sku' => $r->sku, 'factory' => $r->factory, 'status' => $r->status,
                 // 整套是其他用名时，分件挂在整套的主 SKU 下，关系里写明是哪个整套的分件

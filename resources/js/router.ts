@@ -30,6 +30,14 @@ const router = createRouter({
                     meta: { title: '导入发货表', perm: 'import.shipping' },
                 },
                 {
+                    path: 'imports/inventory', name: 'import-inventory', component: () => import('@/pages/imports/InventoryImportPage.vue'),
+                    meta: { title: '导入库存表', perm: 'import.inventory' },
+                },
+                {
+                    path: 'stock', name: 'stock', component: () => import('@/pages/stock/StockPage.vue'),
+                    meta: { title: '库存', perm: 'inventory.view' },
+                },
+                {
                     path: 'imports/products', name: 'import-products', component: () => import('@/pages/imports/ProductImportPage.vue'),
                     meta: { title: '导入商品清单', perm: 'products.manage' },
                 },

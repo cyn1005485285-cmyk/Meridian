@@ -110,6 +110,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import PageHead from '@/components/ui/PageHead.vue';
 import Icon from '@/components/ui/Icon.vue';
 import Pill from '@/components/ui/Pill.vue';
@@ -249,5 +250,24 @@ watch(() => [filter.type, filter.grade, filter.status, filter.factory, filter.on
     load();
 });
 
-onMounted(load);
+/**
+ * 从 SKU 详情抽屉点「商品资料」进来（?detail=SKU，需求说明 v1.14 3.14）：按 SKU 搜一下，找到完全相同的就打开它的商品详情，
+ * 然后把地址栏里的 ?detail 去掉（刷新页面不再重复打开）。
+ */
+const route = useRoute();
+const router = useRouter();
+onMounted(async () => {
+    await load();
+    const sku = typeof route.query.detail === 'string' ? route.query.detail : '';
+    if (!sku) return;
+    router.replace({ query: {} });
+    try {
+        const { data } = await http.get<ProductListResponse>('/products', { params: { q: sku, view: 'flat', per_page: 20 } });
+        const hit = data.data.find((r) => r.sku.toUpperCase() === sku.toUpperCase());
+        if (hit) detailId.value = hit.id;
+        else toast(`商品清单里找不到 ${sku}`, 'error');
+    } catch (e) {
+        toast(errorText(e), 'error');
+    }
+});
 </script>
