@@ -297,6 +297,14 @@ class ProductImportTest extends TestCase
         $this->assertSame(['fail', '所属主 SKU 那一行（第 4 行）失败了'], $r['5:90112-BK-A']);
         $this->assertSame(['fail', '「90113-BK」下面还挂着其他用名，不能再设所属主 SKU'], $r['6:90113-BK']);
         $this->assertSame(['new', '新增'], $r['7:90113-BK-A']);
+
+        // 顺序反过来（挂过来的行在前）结果一样（测试 a71052e 问题 4）
+        $r = $this->results($this->upload([
+            $this->row(['公司SKU' => '90114-BK-A', '所属主SKU' => '90114-BK']),
+            $this->row(['公司SKU' => '90114-BK', '所属主SKU' => '90111-QN']),
+        ])->json('id'));
+        $this->assertSame(['fail', '所属主 SKU 那一行（第 3 行）失败了'], $r['2:90114-BK-A']);
+        $this->assertSame(['fail', '「90114-BK」下面还挂着其他用名，不能再设所属主 SKU'], $r['3:90114-BK']);
     }
 
     /**
