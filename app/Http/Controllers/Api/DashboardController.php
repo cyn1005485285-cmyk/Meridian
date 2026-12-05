@@ -14,7 +14,7 @@ class DashboardController extends Controller
 {
     /**
      * 看板数据：截止日（SalesAnalytics::defaultCutoff）往前 30 天的订单数和销量，并和再往前 30 天对比。
-     * 有 sales.view 才返回补货统计和需补货前 10；有 inventory.view 才返回库存快照；
+     * 有 sales.view 才返回补货统计和需补货前 10；有 inventory.view 才返回最近的库存更新日期；
      * 最近导入只列本人的，有 batches.view_all 时列所有人的。数据范围都经过 DataScope。
      */
     public function index(Request $request, SalesAnalytics $analytics): JsonResponse
@@ -35,7 +35,7 @@ class DashboardController extends Controller
                     ->map(fn ($r) => array_intersect_key($r, array_flip(['sku', 'name', 'stock', 'weighted_daily', 'cover_days', 'suggest_qty']))),
             ];
         }
-        $stock = $user->can('inventory.view') ? $analytics->stockBySku($scope)['snapshot'] : null;
+        $stock = $user->can('inventory.view') ? $analytics->stockBySku($scope)['latest'] : null;
 
         return response()->json([
             'cutoff' => $cutoff->format('Y-m-d'),
@@ -46,7 +46,7 @@ class DashboardController extends Controller
             'top_skus' => array_slice($summary['by_sku']->all(), 0, 10),
             'by_store' => $summary['by_store'],
             'replenish' => $replenish,
-            'stock_snapshot' => $stock,
+            'stock_updated_on' => $stock,
             'recent_imports' => ImportBatch::query()->where('status', 'committed')
                 ->when(! $user->can('batches.view_all'), fn ($q) => $q->where('user_id', $user->id))
                 ->with('user:id,name')->orderByDesc('id')->limit(6)->get()

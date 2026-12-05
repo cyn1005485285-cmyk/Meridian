@@ -4,18 +4,29 @@ namespace App\Services\Import;
 
 use App\Models\ImportBatch;
 use App\Models\Product;
-use App\Models\StockSnapshot;
 use App\Models\Warehouse;
+use App\Services\DataScope;
 use App\Services\Stock\ManualUploadProvider;
 use App\Support\Normalize;
+use DateTimeInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Writer;
 
 /**
- * 可用库存表导入：一行一个公司 SKU，SKU 列之后到「海外仓合计」之前是各仓可用数量。
- * - 空格按 0；表尾合计行（SKU 为空）跳过；合计由系统按各仓相加，表里的合计列只用来核对。
- * - 公司 SKU 必须在商品清单里；同一 SKU 出现两次时后一行不导入。
- * - 确认后生成一份新的库存快照，覆盖成为当前库存。
+ * 可用库存表导入（需求说明 v1.14 3.3，D-库存覆盖、D-库存校验、K-合计、K-未建档）：
+ * - 找主表：前 10 行内有「sku」列、且至少 3 列是已登记的仓库表头写法的页，取第一个可见的（12.1 可用库存是「1」页）；
+ * - 只取 11 个仓库的可售列（每个仓库取表头里第一次出现的那一列），原始sku、在途、采购单价等其他列一律忽略；
+ * - SKU 为空但有数字的行是表尾合计行，跳过，只用它的「海外仓合计」「总库存合计」和系统相加的数对照；
+ * - 行状态：失败（SKU 未建档；同一文件里同一个 SKU 出现多行，几行都失败；有权限的仓库格是非数字、负数、小数或公式出错）、
+ *   新增（库里还没有这个 SKU 的库存记录）、有变化（至少一个有权限的仓库和库里不同）、无变化；
+ * - 用户只有部分仓库权限时只覆盖有权限的仓库列，其他仓库列忽略，在行说明里提示；
+ * - 行内合计列和系统相加不一致只在说明里提示，不判失败；
+ * - 确认入库时按当时的库重新算一遍，和预览不同就不入库、刷新预览（v1.10，同发货表）；入库按 SKU 覆盖，见 ManualUploadProvider。
  */
 class InventoryImporter
 {
@@ -25,183 +36,303 @@ class InventoryImporter
 
     private const ALL_TOTAL_HEADERS = ['总库存合计', '全渠道总库存合计', '全渠道合计'];
 
-    private const IGNORED_HEADERS = ['序号', '原始sku', '备注'];
+    /** 主表至少要认到几个已登记的仓库列（需求说明 3.3「至少 3 列」）。 */
+    private const MIN_WAREHOUSE_COLUMNS = 3;
 
-    /** 注入库存来源的「手动上传」实现，入库时由它写库存快照。 */
+    /** 找表头看前几行。 */
+    private const HEAD_ROWS = 10;
+
+    /** 预览里各状态的排序（失败在前，原型同此）。 */
+    private const SORT = ['fail' => 0, 'new' => 1, 'update' => 2, 'same' => 3];
+
+    /** 库存表只有失败一种问题行（没有无权限、冲突）。 */
+    public const PROBLEM_STATUSES = ['fail'];
+
+    /** 注入库存来源的「手动上传」实现，入库时由它按 SKU 覆盖。 */
     public function __construct(private readonly ManualUploadProvider $provider) {}
 
     /**
      * 解析库存表（write = false 是预览，true 是入库）：
-     * 1. 在各工作表前 5 行里找表头：有 SKU 列、且至少两个已登记的仓库列；没指定工作表时取第一个可见的；
-     * 2. 表头里有没登记的仓库列就整份文件报错，先去登记仓库；
-     * 3. 逐行校验：SKU 为空的（表尾合计行）跳过，SKU 不在商品清单的判失败，同一 SKU 出现两次后一行判冲突；
-     * 4. 系统按各仓相加算合计，和表里的合计列不一致的行记下来；
-     * 5. 入库时生成一份新快照（v0.1.0 的做法，v1 起改为按 SKU 覆盖，恢复导入时调整）。问题行写进 import_rows。
+     * 1. 找主表和列（findLayout）；找不到报「解析失败」；
+     * 2. 逐行解析、判状态（失败 / 新增 / 有变化 / 无变化），每行写进 import_rows（预览页的逐行校验结果）；
+     * 3. 入库：先比对预览时的指纹，不同就只刷新预览（返回 changed）；相同就按 SKU 覆盖，import_rows 只留失败行。
      *
      * @return array<string, mixed>
      */
-    public function run(ImportBatch $batch, bool $write): array
+    public function run(ImportBatch $batch, DataScope $scope, bool $write, ?callable $progress = null): array
     {
         $reader = new SpreadsheetReader(Storage::disk('local')->path($batch->stored_path));
-        $heads = $reader->heads(5);
         $warehouses = Warehouse::query()->where('is_active', true)->orderBy('sort')->orderBy('id')->get();
-        $whByHeader = [];
-        foreach ($warehouses as $w) {
-            $whByHeader[Normalize::header($w->name)] = $w;
-            foreach ($w->header_aliases ?? [] as $alias) {
-                $whByHeader[Normalize::header($alias)] = $w;
-            }
-        }
+        $layout = $this->detect($reader, $warehouses, $batch);
+        $progress && $progress(10);
 
-        $wanted = $batch->options['sheet'] ?? null;
-        $layout = null;
-        $sheetsInfo = [];
-        foreach ($heads as $name => $head) {
-            $found = $this->findLayout($head['rows'], $whByHeader);
-            $sheetsInfo[] = ['name' => (string) $name, 'visible' => $head['visible'], 'usable' => $found !== null];
-            if ($found && ! $layout && ($wanted === null ? $head['visible'] : (string) $name === $wanted)) {
-                $layout = $found + ['sheet' => (string) $name];
-            }
-        }
-        $batch->forceFill(['sheets' => $sheetsInfo]);
-        if (! $layout) {
-            throw new ImportProblem('没有找到可用库存表：表头需要有「sku」列和已登记的仓库列（如 大健云美西、一诺美西）');
-        }
-        if ($layout['unknown_columns']) {
-            throw new ImportProblem('库存表里有未登记的仓库列：'.implode('、', $layout['unknown_columns'])
-                .'。请先在「仓库」里添加这个仓库，或给已有仓库加上这个写法，再重新预览', 'unknown_warehouse',
-                ['columns' => $layout['unknown_columns']]);
-        }
+        $allowed = array_flip($scope->warehouseIds());
+        $products = Product::query()->get(['sku', 'main_sku', 'set_sku', 'set_index', 'set_total'])
+            ->keyBy(fn ($p) => mb_strtoupper($p->sku));
 
-        $products = [];
-        foreach (Product::query()->pluck('sku') as $sku) {
-            $products[mb_strtoupper($sku)] = $sku;
-        }
-
-        $counts = ['rows' => 0, 'ok' => 0, 'fail' => 0, 'conflict' => 0, 'skipped_total_rows' => 0];
-        $problems = [];
-        $seen = [];
-        $lines = [];
-        $whTotals = array_fill_keys(array_map(fn ($w) => $w->id, $layout['columns']), 0);
-        $fileTotals = ['overseas' => 0, 'all' => 0];
-        $totalMismatch = 0;
-        $missingSkus = [];
-
-        foreach ($reader->rows([$layout['sheet']]) as $r) {
+        // 读主表全部数据行（库存表一般几百到几千行，整页放内存）
+        $rows = [];
+        $footer = null;
+        foreach ($reader->rows([$layout['sheet']], null, true) as $r) {
             if ($r['row'] <= $layout['header_row']) {
                 continue;
             }
             $v = $r['values'];
-            $skuRaw = Normalize::text($v[$layout['sku_col']] ?? null);
-            if ($skuRaw === '') {
-                $counts['skipped_total_rows']++;
-
-                continue;
-            }
-            $counts['rows']++;
-            $problem = fn (string $status, string $field, string $msg) => [
-                'sheet' => $layout['sheet'], 'row' => $r['row'], 'status' => $status, 'field' => $field, 'message' => $msg, 'ref' => $skuRaw,
-            ];
-            $sku = $products[mb_strtoupper($skuRaw)] ?? null;
-            if ($sku === null) {
-                $counts['fail']++;
-                $missingSkus[$skuRaw] = true;
-                $problems[] = $problem('fail', 'SKU', "公司SKU「{$skuRaw}」不在商品清单里，请先建档后重新上传");
-
-                continue;
-            }
-            if (isset($seen[$sku])) {
-                $counts['conflict']++;
-                $problems[] = $problem('conflict', 'SKU', "SKU 与第 {$seen[$sku]} 行重复，这一行未导入");
-
-                continue;
-            }
-            $qtys = [];
-            $bad = null;
-            foreach ($layout['columns'] as $col => $wh) {
-                [$n, $isBad] = Normalize::number($v[$col] ?? null);
-                if ($isBad || ($n !== null && ($n < 0 || (float) $n !== floor((float) $n)))) {
-                    $bad = HeaderMatcher::colLetter($col).' '.$wh->name.'：「'.Normalize::text($v[$col]).'」不是非负整数';
-                    break;
+            $sku = Normalize::text($v[$layout['sku_col']] ?? null);
+            if ($sku === '') {
+                // SKU 为空但有数字：表尾合计行（K-合计），跳过；取最后一个这样的行和系统相加的数对照
+                if (array_filter($v, fn ($x) => is_int($x) || is_float($x))) {
+                    $footer = ['row' => $r['row'],
+                        'overseas' => $layout['overseas_col'] !== null ? Normalize::number($v[$layout['overseas_col']] ?? null)[0] : null,
+                        'all' => $layout['all_col'] !== null ? Normalize::number($v[$layout['all_col']] ?? null)[0] : null];
                 }
-                $qtys[$wh->id] = (int) ($n ?? 0);
-            }
-            if ($bad) {
-                $counts['fail']++;
-                $problems[] = $problem('fail', '数量', $bad);
 
                 continue;
             }
-            $seen[$sku] = $r['row'];
-            $counts['ok']++;
-            $overseas = 0;
-            $all = 0;
-            foreach ($qtys as $whId => $q) {
-                $whTotals[$whId] += $q;
-                $all += $q;
-                if ($layout['kinds'][$whId] === 'overseas') {
-                    $overseas += $q;
-                }
-            }
-            $fileTotals['overseas'] += $overseas;
-            $fileTotals['all'] += $all;
-            foreach (['overseas_col' => $overseas, 'all_col' => $all] as $key => $computed) {
-                if ($layout[$key] !== null) {
-                    [$fv] = Normalize::number($v[$layout[$key]] ?? null);
-                    if ($fv !== null && (int) $fv !== $computed) {
-                        $totalMismatch++;
-                        break;
-                    }
-                }
-            }
-            $lines[$sku] = $qtys;
+            $rows[] = ['row' => $r['row'], 'sku' => $sku, 'values' => $v];
+        }
+        $progress && $progress(30);
+
+        // 同一文件里同一个 SKU 出现多行（不区分大小写）：几行都失败（D-库存校验）
+        $byKey = [];
+        foreach ($rows as $r) {
+            $byKey[mb_strtoupper($r['sku'])][] = $r['row'];
         }
 
-        $current = StockSnapshot::current();
-        $asOf = $batch->options['as_of_date'] ?? null;
+        // 库里现有库存（只查文件里出现的、已建档的 SKU）
+        $skus = [];
+        foreach ($rows as $r) {
+            $p = $products->get(mb_strtoupper($r['sku']));
+            if ($p) {
+                $skus[] = $p->sku;
+            }
+        }
+        $known = [];
+        $current = [];
+        foreach (array_chunk(array_unique($skus), 1000) as $part) {
+            foreach (DB::table('stock_items')->whereIn('sku', $part)->pluck('sku') as $s) {
+                $known[$s] = true;
+            }
+            foreach (DB::table('stock_levels')->whereIn('sku', $part)->get(['sku', 'warehouse_id', 'qty']) as $l) {
+                $current[$l->sku][(int) $l->warehouse_id] = (int) $l->qty;
+            }
+        }
+
+        $counts = ['new' => 0, 'update' => 0, 'same' => 0, 'fail' => 0];
+        $system = ['overseas' => 0, 'all' => 0];
+        $lines = [];
+        $records = [];
+        $hash = hash_init('sha1');
+        $missing = [];
+        $mismatch = 0;
+        foreach ($rows as $r) {
+            $res = $this->parseRow($r, $layout, $allowed, $products, $byKey, $known, $current);
+            $counts[$res['status']]++;
+            if ($res['status'] === 'fail') {
+                if ($res['field'] === 'SKU' && ! $products->has(mb_strtoupper($r['sku']))) {
+                    $missing[$r['sku']] = true;
+                }
+            } else {
+                $system['overseas'] += $res['data']['overseas'];
+                $system['all'] += $res['data']['all'];
+                $lines[$res['sku']] = $res['apply'];
+                $mismatch += $res['mismatch'] ? 1 : 0;
+            }
+            hash_update($hash, $r['row'].'|'.$res['status'].'|'.$res['message'].'|'.json_encode($res['data']['changes'] ?? [])."\n");
+            $records[] = [
+                'batch_id' => $batch->id, 'sheet' => $layout['sheet'], 'row_no' => $r['row'], 'status' => $res['status'],
+                'field' => $res['field'], 'message' => $res['message'], 'ref' => mb_substr($r['sku'], 0, 190),
+                'data' => json_encode($res['data'], JSON_UNESCAPED_UNICODE), 'store' => null, 'sort_key' => self::SORT[$res['status']],
+            ];
+        }
+        $progress && $progress(60);
+
+        $stockDate = $batch->created_at?->timezone('Asia/Shanghai')->format('Y-m-d') ?? now('Asia/Shanghai')->format('Y-m-d');
         $summary = [
             'sheet' => $layout['sheet'],
+            'header_row' => $layout['header_row'],
+            'skipped_sheets' => $layout['skipped'],
+            'rows' => count($rows),
             'counts' => $counts,
-            'sku_count' => count($lines),
-            'overseas_qty' => $fileTotals['overseas'],
-            'total_qty' => $fileTotals['all'],
-            'warehouses' => array_values(array_map(fn ($w) => [
-                'id' => $w->id, 'name' => $w->name, 'kind' => $w->kind, 'qty' => $whTotals[$w->id],
-            ], $layout['columns'])),
-            'total_mismatch_rows' => $totalMismatch,
-            'missing_skus' => array_map(fn ($s) => ['value' => $s, 'rows' => 1], array_keys($missingSkus)),
-            'as_of_date' => $asOf,
-            'current' => $current ? [
-                'id' => $current->id, 'as_of_date' => $current->as_of_date->format('Y-m-d'),
-                'sku_count' => $current->sku_count, 'total_qty' => $current->total_qty, 'overseas_qty' => $current->overseas_qty,
-            ] : null,
-            'older_than_current' => $current && $asOf && $asOf < $current->as_of_date->format('Y-m-d'),
+            'stock_date' => $stockDate,
+            'warehouses' => array_values(array_map(fn ($w) => ['id' => $w->id, 'name' => $w->name, 'kind' => $w->kind, 'allowed' => isset($allowed[$w->id])], $layout['columns'])),
+            'ignored_warehouses' => array_values(array_map(fn ($w) => $w->name, array_filter($layout['columns'], fn ($w) => ! isset($allowed[$w->id])))),
+            'missing_warehouses' => $layout['missing'],
+            'footer' => $footer,
+            'system' => $system,
+            'total_mismatch_rows' => $mismatch,
+            'missing_skus' => array_map(fn ($s) => ['value' => $s], array_keys($missing)),
+            'fingerprint' => hash_final($hash),
         ];
 
-        if ($write) {
-            if (! $lines) {
-                throw new ImportProblem('没有可导入的库存行');
-            }
-            DB::transaction(function () use ($batch, $lines, $asOf, &$summary) {
-                $snapshot = $this->provider->store($lines, $asOf ?? now()->format('Y-m-d'), $batch->id, $batch->user_id);
-                $summary['snapshot_id'] = $snapshot->id;
-            });
-        }
+        if ($write && ($batch->summary['fingerprint'] ?? null) !== $summary['fingerprint']) {
+            // 预览后库里的库存或商品清单变了：不入库，按最新结果刷新预览（v1.10）
+            $this->saveRows($batch, $records);
 
-        $batch->rows()->delete();
-        foreach (array_chunk($problems, 1000) as $part) {
-            DB::table('import_rows')->insert(array_map(fn ($p) => [
-                'batch_id' => $batch->id, 'sheet' => $p['sheet'], 'row_no' => $p['row'], 'status' => $p['status'],
-                'field' => $p['field'], 'message' => $p['message'], 'ref' => $p['ref'], 'data' => null,
-            ], $part));
+            return $summary + ['changed' => true];
         }
+        if (! $write) {
+            $this->saveRows($batch, $records);
+
+            return $summary;
+        }
+        DB::transaction(function () use ($lines, $stockDate, $batch) {
+            $this->provider->overwrite($lines, $stockDate, $batch->id, $batch->user_id);
+            // 入库后 import_rows 只留失败行（批次详情的问题行、失败文件用）
+            $batch->rows()->whereNotIn('status', self::PROBLEM_STATUSES)->delete();
+        });
+        $progress && $progress(100);
 
         return $summary;
     }
 
     /**
-     * 在表头前几行里找库存表的布局：先找 SKU 列，再往右认仓库列，遇到「海外仓合计」「全渠道合计」之后的列不再当仓库。
-     * 找到至少两个仓库列才算；返回表头行号、SKU 列、各仓所在列、合计列位置，以及没登记的列。
+     * 解析一行，判状态（纯计算，不写库）。返回：
+     * status、field、message（失败原因或提示）、sku（商品清单里的写法）、apply（要覆盖的仓库 => 数量，只含有权限的仓库）、
+     * data（预览显示：所属主 SKU、变化列表、海外仓合计、全渠道合计）、mismatch（行内合计列和系统相加不一致）。
+     *
+     * @param  array{row: int, sku: string, values: array<int, mixed>}  $r
+     * @param  array<string, mixed>  $layout
+     * @param  array<int, int>  $allowed  有权限的仓库 ID（作键）
+     * @param  Collection<string, Product>  $products
+     * @param  array<string, array<int, int>>  $byKey  大写 SKU => 出现的行号
+     * @param  array<string, bool>  $known  有库存记录的 SKU
+     * @param  array<string, array<int, int>>  $current  SKU => [仓库 ID => 当前可售数]
+     * @return array<string, mixed>
+     */
+    private function parseRow(array $r, array $layout, array $allowed, $products, array $byKey, array $known, array $current): array
+    {
+        $fail = fn (string $field, string $msg) => ['status' => 'fail', 'field' => $field, 'message' => $msg, 'sku' => $r['sku'],
+            'apply' => [], 'mismatch' => false, 'data' => ['raw' => $field === 'SKU' ? $r['sku'] : null]];
+        $p = $products->get(mb_strtoupper($r['sku']));
+        if (! $p) {
+            return $fail('SKU', "公司 SKU「{$r['sku']}」未建档，请先在商品清单建档后重新上传");
+        }
+        $dups = $byKey[mb_strtoupper($r['sku'])];
+        if (count($dups) > 1) {
+            $where = count($dups) === 2 ? "两行（第 {$dups[0]} 行和第 {$dups[1]} 行），两行都失败"
+                : count($dups).' 行（第 '.implode('、', $dups).' 行），都失败';
+
+            return $fail('SKU', "同一文件里 {$r['sku']} 出现{$where}");
+        }
+
+        $qty = [];
+        foreach ($layout['columns'] as $col => $w) {
+            $raw = $r['values'][$col] ?? null;
+            $label = $w->name.'（'.HeaderMatcher::colLetter($col).' 列）';
+            // 没权限的仓库列忽略，不校验；有权限的才判非数字、负数、小数（D-库存校验）
+            if ($raw instanceof CellError) {
+                if (isset($allowed[$w->id])) {
+                    return ['data' => ['raw' => $raw->raw]] + $fail($w->name, "{$label}是公式错误值：{$raw->raw}");
+                }
+                $qty[$w->id] = 0;
+
+                continue;
+            }
+            [$n, $bad] = Normalize::number($raw);
+            $text = Normalize::text($raw);
+            $problem = $bad ? '不是数字' : ($n !== null && $n < 0 ? '是负数' : ($n !== null && (float) $n !== floor((float) $n) ? '不是整数' : null));
+            if ($problem !== null && isset($allowed[$w->id])) {
+                return ['data' => ['raw' => $text]] + $fail($w->name, "{$label}{$problem}：{$text}");
+            }
+            $qty[$w->id] = $problem === null ? (int) ($n ?? 0) : 0;
+        }
+
+        $isNew = ! isset($known[$p->sku]);
+        $cur = $current[$p->sku] ?? [];
+        $apply = [];
+        $changes = [];
+        $ignored = [];
+        $overseas = 0;
+        $all = 0;
+        foreach ($layout['columns'] as $w) {
+            $to = $qty[$w->id];
+            $all += $to;
+            if ($w->kind === 'overseas') {
+                $overseas += $to;
+            }
+            $from = $cur[$w->id] ?? 0;
+            if (! isset($allowed[$w->id])) {
+                if ($from !== $to) {
+                    $ignored[] = $w->name;
+                }
+
+                continue;
+            }
+            $apply[$w->id] = $to;
+            if ($isNew ? $to !== 0 : $from !== $to) {
+                $changes[] = ['w' => $w->id, 'name' => $w->name, 'from' => $from, 'to' => $to];
+            }
+        }
+        $status = $isNew ? 'new' : ($changes ? 'update' : 'same');
+
+        // 说明：无权限的仓库列已忽略；表里的合计列和系统相加不一致（只提示，不判失败）
+        $notes = [];
+        if ($ignored) {
+            $notes[] = '无权限的仓库列已忽略：'.implode('、', $ignored);
+        }
+        $mismatch = false;
+        foreach ([['overseas_col', '海外仓合计', $overseas], ['all_col', '总库存合计', $all]] as [$key, $name, $sum]) {
+            if ($layout[$key] === null) {
+                continue;
+            }
+            [$fv] = Normalize::number($r['values'][$layout[$key]] ?? null);
+            if ($fv !== null && (int) round((float) $fv) !== $sum) {
+                $mismatch = true;
+                $notes[] = "表里{$name} ".Normalize::text($fv)."，系统相加 {$sum}";
+            }
+        }
+
+        return [
+            'status' => $status, 'field' => null, 'message' => implode('；', $notes), 'sku' => $p->sku, 'apply' => $apply, 'mismatch' => $mismatch,
+            'data' => ['main' => $p->main_sku, 'set' => $p->set_sku ? [$p->set_sku, $p->set_index, $p->set_total] : null,
+                'changes' => $changes, 'overseas' => $overseas, 'all' => $all],
+        ];
+    }
+
+    /**
+     * 找主表：每页前 10 行里找表头（findLayout），取第一个可见的符合条件的页；其他页记为跳过（页名和原因，预览提示条用）。
+     * 工作表列表记到批次的 sheets 字段（导入记录显示导入页）。
+     *
+     * @param  Collection<int, Warehouse>  $warehouses
+     * @return array<string, mixed>
+     */
+    private function detect(SpreadsheetReader $reader, $warehouses, ImportBatch $batch): array
+    {
+        $whByHeader = [];
+        foreach ($warehouses as $w) {
+            foreach ([$w->name, ...($w->header_aliases ?? [])] as $h) {
+                $whByHeader[Normalize::header($h)] ??= $w;
+            }
+        }
+        $layout = null;
+        $sheets = [];
+        $skipped = [];
+        foreach ($reader->heads(self::HEAD_ROWS) as $name => $head) {
+            $name = (string) $name;
+            $found = $this->findLayout($head['rows'], $whByHeader);
+            $sheets[] = ['name' => $name, 'visible' => $head['visible'], 'usable' => $found !== null, 'header_row' => $found['header_row'] ?? null];
+            if ($found && ! $layout && $head['visible']) {
+                $layout = $found + ['sheet' => $name];
+
+                continue;
+            }
+            $skipped[] = ['name' => $name, 'reason' => ! $head['visible'] ? '隐藏页' : ($found ? '已经取了前面的主表' : '不是可用库存表')];
+        }
+        $batch->forceFill(['sheets' => $sheets]);
+        if (! $layout) {
+            throw new ImportProblem('没有找到可用库存表的主表：前 10 行里要有「sku」列和至少 3 个已登记的仓库列（如 大健云美西、一诺美西）');
+        }
+        $inFile = array_map(fn ($w) => $w->id, $layout['columns']);
+        $layout['missing'] = $warehouses->filter(fn ($w) => ! in_array($w->id, $inFile, true))->pluck('name')->values()->all();
+        $layout['skipped'] = $skipped;
+
+        return $layout;
+    }
+
+    /**
+     * 在表头前几行里找主表的布局：有 SKU 列，且至少 3 个已登记的仓库列。每个仓库取表头里第一次出现的那一列，
+     * 没登记的列（原始sku、在途、采购单价等）忽略；同时记下「海外仓合计」「总库存合计」列（只用来提示行内合计不一致）。
      *
      * @param  array<int, array<int, mixed>>  $rows
      * @param  array<string, Warehouse>  $whByHeader
@@ -212,53 +343,91 @@ class InventoryImporter
         $skuHeaders = array_map(fn ($h) => Normalize::header($h), self::SKU_HEADERS);
         $overseasHeaders = array_map(fn ($h) => Normalize::header($h), self::OVERSEAS_TOTAL_HEADERS);
         $allHeaders = array_map(fn ($h) => Normalize::header($h), self::ALL_TOTAL_HEADERS);
-        $ignored = array_map(fn ($h) => Normalize::header($h), self::IGNORED_HEADERS);
         foreach ($rows as $rowNo => $values) {
             $skuCol = null;
-            foreach ($values as $i => $v) {
-                if (in_array(Normalize::header($v), $skuHeaders, true)) {
-                    $skuCol = $i;
-                    break;
-                }
-            }
-            if ($skuCol === null) {
-                continue;
-            }
             $columns = [];
-            $kinds = [];
-            $unknown = [];
             $overseasCol = null;
             $allCol = null;
-            $afterTotals = false;
             foreach ($values as $i => $v) {
-                if ($i <= $skuCol) {
-                    continue;
-                }
                 $h = Normalize::header($v);
                 if ($h === '') {
                     continue;
                 }
-                if (in_array($h, $overseasHeaders, true)) {
+                if ($skuCol === null && in_array($h, $skuHeaders, true)) {
+                    $skuCol = $i;
+                } elseif ($overseasCol === null && in_array($h, $overseasHeaders, true)) {
                     $overseasCol = $i;
-                    $afterTotals = true;
-                } elseif (in_array($h, $allHeaders, true)) {
+                } elseif ($allCol === null && in_array($h, $allHeaders, true)) {
                     $allCol = $i;
-                    $afterTotals = true;
-                } elseif (isset($whByHeader[$h])) {
-                    if (! $afterTotals) {
-                        $columns[$i] = $whByHeader[$h];
-                        $kinds[$whByHeader[$h]->id] = $whByHeader[$h]->kind;
-                    }
-                } elseif (! $afterTotals && ! in_array($h, $ignored, true)) {
-                    $unknown[] = HeaderMatcher::colLetter($i).' 列「'.Normalize::text($v).'」';
+                } elseif (isset($whByHeader[$h]) && ! in_array($whByHeader[$h], $columns, true)) {
+                    $columns[$i] = $whByHeader[$h];
                 }
             }
-            if (count($columns) >= 2) {
-                return ['header_row' => $rowNo, 'sku_col' => $skuCol, 'columns' => $columns, 'kinds' => $kinds,
-                    'overseas_col' => $overseasCol, 'all_col' => $allCol, 'unknown_columns' => $unknown];
+            if ($skuCol !== null && count($columns) >= self::MIN_WAREHOUSE_COLUMNS) {
+                return ['header_row' => (int) $rowNo, 'sku_col' => $skuCol, 'columns' => $columns, 'overseas_col' => $overseasCol, 'all_col' => $allCol];
             }
         }
 
         return null;
+    }
+
+    /**
+     * 把这次解析的逐行结果写进 import_rows（先删掉这个批次原来的行）。
+     *
+     * @param  array<int, array<string, mixed>>  $records
+     */
+    private function saveRows(ImportBatch $batch, array $records): void
+    {
+        $batch->rows()->delete();
+        foreach (array_chunk($records, 1000) as $part) {
+            DB::table('import_rows')->insert($part);
+        }
+    }
+
+    /**
+     * 生成失败文件（需求说明 3.3「可下载失败文件，改好后另存上传」）：原表格式，只有主表的表头和失败行，
+     * 最后加一列「失败原因」；表头上面的行和空行照原样保留，表头还在原来的行号。
+     */
+    public function writeFailureFile(ImportBatch $batch, string $path): void
+    {
+        $reasons = [];
+        foreach ($batch->rows()->whereIn('status', self::PROBLEM_STATUSES)->orderBy('id')->cursor() as $p) {
+            $reasons[(int) $p->row_no] = '失败：'.$p->message;
+        }
+        $sheet = (string) ($batch->summary['sheet'] ?? '');
+        $headerRow = (int) ($batch->summary['header_row'] ?? 1);
+        $reader = new SpreadsheetReader(Storage::disk('local')->path($batch->stored_path));
+        $dateStyle = new Style(format: 'yyyy-mm-dd');
+        $cells = fn (array $values) => array_map(fn ($v) => $v instanceof DateTimeInterface ? Cell::fromValue($v, $dateStyle)
+            : Cell::fromValue($v instanceof CellError ? $v->raw : $v), $values);
+
+        $writer = new Writer;
+        $writer->openToFile($path);
+        $writer->getCurrentSheet()->setName($sheet !== '' ? $sheet : '失败行');
+        $width = 0;
+        $next = 1;
+        if ($sheet !== '') {
+            foreach ($reader->rows([$sheet], null, true) as $r) {
+                if ($r['row'] <= $headerRow) {
+                    // 读的时候跳过了空行，这里补上，让表头还在原来的行号
+                    for (; $next < $r['row']; $next++) {
+                        $writer->addRow(new Row([]));
+                    }
+                    $next++;
+                    if ($r['row'] === $headerRow) {
+                        $width = count($r['values']);
+                        $writer->addRow(new Row($cells([...$r['values'], '失败原因'])));
+                    } else {
+                        $writer->addRow(new Row($cells($r['values'])));
+                    }
+
+                    continue;
+                }
+                if (isset($reasons[$r['row']])) {
+                    $writer->addRow(new Row($cells([...array_pad($r['values'], $width, null), $reasons[$r['row']]])));
+                }
+            }
+        }
+        $writer->close();
     }
 }

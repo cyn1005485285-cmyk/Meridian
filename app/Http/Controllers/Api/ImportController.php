@@ -263,7 +263,7 @@ class ImportController extends Controller
             $summary = $b->summary;
             unset($summary['fingerprint']);
             $out += ['options' => $b->options, 'sheets' => $b->sheets, 'summary' => $summary,
-                'problem_statuses' => $b->kind === ImportBatch::KIND_PRODUCTS ? ['fail'] : ShippingImporter::PROBLEM_STATUSES];
+                'problem_statuses' => $b->kind === ImportBatch::KIND_SHIPPING ? ShippingImporter::PROBLEM_STATUSES : ['fail']];
         }
 
         return $out;

@@ -4,7 +4,6 @@ namespace Tests\Unit;
 
 use App\Support\ExcelDate;
 use App\Support\Normalize;
-use Carbon\CarbonImmutable;
 use PHPUnit\Framework\TestCase;
 
 /** 文本、数字、日期归一化的单元测试（Normalize、ExcelDate）。 */
@@ -29,14 +28,5 @@ class NormalizeAndDateTest extends TestCase
         [$d2] = ExcelDate::parse(46356);
         $this->assertSame('2026-11-30', $d2->format('Y-m-d'));
         $this->assertSame([null, ''], ExcelDate::parse('明天'));
-    }
-
-    /** 从文件名猜库存日期，如「12.1可用库存.xlsx」；比今天晚的取去年。 */
-    public function test_guess_date_from_filename(): void
-    {
-        $today = CarbonImmutable::create(2026, 12, 3);
-        $this->assertSame('2026-12-01', ExcelDate::guessFromFilename('12.1可用库存.xlsx', $today)?->format('Y-m-d'));
-        $this->assertSame('2025-12-30', ExcelDate::guessFromFilename('12.30可用库存.xlsx', $today)?->format('Y-m-d'));
-        $this->assertNull(ExcelDate::guessFromFilename('可用库存.xlsx', $today));
     }
 }

@@ -29,12 +29,13 @@ class SpreadsheetReader
     }
 
     /**
-     * 逐行读取。$sheets 为 null 时读全部工作表；$maxRowsPerSheet 用于只看表头。
+     * 逐行读取。$sheets 为 null 时读全部工作表；$maxRowsPerSheet 用于只看表头；
+     * $keepErrors 为 true 时 #N/A 这类错误值读成 CellError（库存表用），否则读成空。
      *
      * @param  array<int, string>|null  $sheets
      * @return Generator<int, array{sheet: string, visible: bool, row: int, values: array<int, mixed>}>
      */
-    public function rows(?array $sheets = null, ?int $maxRowsPerSheet = null): Generator
+    public function rows(?array $sheets = null, ?int $maxRowsPerSheet = null, bool $keepErrors = false): Generator
     {
         // 保留空行：OpenSpout 不保留空行时，行迭代器的 key 是「读到的第几个非空行」，表里有空行时行号会和 Excel 对不上
         // （测试 9f319e1 问题 1）；保留空行时 key 是 Excel 行号，空行在下面「全空就跳过」去掉
@@ -55,7 +56,7 @@ class SpreadsheetReader
                 foreach ($sheet->getRowIterator() as $rowNo => $row) {
                     $values = [];
                     foreach ($row->cells as $col => $cell) {
-                        $values[$col] = self::cellValue($cell);
+                        $values[$col] = self::cellValue($cell, $keepErrors);
                     }
                     if (! array_filter($values, fn ($v) => $v !== null && $v !== '')) {
                         continue;
@@ -174,14 +175,17 @@ class SpreadsheetReader
      * 取单元格的值：公式取 Excel 保存时算好的结果，空单元格和空字符串返回 null，日期单元格返回日期对象；时长等其他类型不认，返回 null。
      * 日期格式的单元格里存的数字超出日期范围时（如在 yyyy-mm-dd 格式的格子里手打 20250618，Excel 显示 ####），
      * OpenSpout 转不成日期、给的是错误单元格，这时按原来的数字返回，由各导入自己判断（商品上架日期按 8 位年月日认，需求说明 3.4）。
-     * #N/A 这类真正的错误值仍返回 null。
+     * #N/A 这类真正的错误值返回 null；$keepErrors 为 true 时返回 CellError（库存表要把它判失败，不能当 0）。
      */
-    private static function cellValue(Cell $cell): mixed
+    private static function cellValue(Cell $cell, bool $keepErrors = false): mixed
     {
         if ($cell instanceof Cell\ErrorCell) {
             $raw = $cell->getRawValue();
+            if (is_numeric($raw)) {
+                return $raw + 0;
+            }
 
-            return is_numeric($raw) ? $raw + 0 : null;
+            return $keepErrors ? new CellError((string) $raw) : null;
         }
         if ($cell instanceof Cell\FormulaCell) {
             $v = $cell->getComputedValue();

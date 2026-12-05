@@ -49,7 +49,7 @@ Route::middleware(['auth', 'active'])->group(function () {
 
         Route::middleware('permission:inventory.view')->group(function () {
             Route::get('stock', [StockController::class, 'index']);
-            Route::get('stock/snapshots', [StockController::class, 'snapshots']);
+            Route::get('stock/detail', [StockController::class, 'detail']);
         });
 
         // 订单与出库明细、待补录（第二批页面）

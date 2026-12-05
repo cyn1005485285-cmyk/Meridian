@@ -18,11 +18,12 @@ export interface MenuGroup {
 
 export const MENU: MenuGroup[] = [
     { label: '经营', items: [] }, // 看板、订单数与 SKU 销量、订单与出库明细、待补录单价和成本
-    { label: '库存', items: [] }, // 库存、动销与补货
+    { label: '库存', items: [{ name: 'stock', title: '库存', icon: 'warehouse', perm: 'inventory.view' }] }, // 动销与补货在第一批 ④ 加
     {
-        label: '导入', // 导入库存表在第一批 ③ 加，排在导入发货表后面
+        label: '导入',
         items: [
             { name: 'import-shipping', title: '导入发货表', icon: 'upload', perm: 'import.shipping' },
+            { name: 'import-inventory', title: '导入库存表', icon: 'upload', perm: 'import.inventory' },
             { name: 'import-products', title: '导入商品清单', icon: 'upload', perm: 'products.manage' },
             { name: 'import-records', title: '导入记录', icon: 'file', perm: ['import.shipping', 'import.inventory', 'products.manage', 'batches.view_all'] },
         ],
