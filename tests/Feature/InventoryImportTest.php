@@ -8,6 +8,7 @@ use App\Models\StockChange;
 use App\Models\StockItem;
 use App\Models\Warehouse;
 use App\Services\Import\SpreadsheetReader;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Testing\TestResponse;
 use OpenSpout\Common\Entity\Cell\ErrorCell;
@@ -84,7 +85,7 @@ class InventoryImportTest extends TestCase
      * 把 xlsx 里某个格子换成「带公式、缓存值是错误值」的样子（Excel 里 VLOOKUP 出错后保存就是这样）：
      * <c r="H2" t="e"><f>VLOOKUP(...)</f><v>#N/A</v></c>。OpenSpout 写不出这种格子，只能改 XML。
      *
-     * @param  array<string, string>  $cells  格子位置（如 H2）=> 错误值
+     * @param  array<string, string>  $cells  格子位置（如 H2）=> 错误值，或整个格子的 XML（以「<」开头）
      */
     private function withFormulaErrors(UploadedFile $file, array $cells): UploadedFile
     {
@@ -92,7 +93,9 @@ class InventoryImportTest extends TestCase
         $zip->open($file->getRealPath());
         $xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
         foreach ($cells as $ref => $err) {
-            $xml = (string) preg_replace('#<c r="'.$ref.'"[^>]*?(/>|>.*?</c>)#s', '<c r="'.$ref.'" t="e"><f>VLOOKUP(B2,Sheet9!A:B,2,0)</f><v>'.$err.'</v></c>', $xml, 1, $n);
+            // 以「<」开头的是整个格子的 XML（用来造带公式、缓存值是数字或文字的格子），否则是错误值
+            $cell = str_starts_with($err, '<') ? $err : '<c r="'.$ref.'" t="e"><f>VLOOKUP(B2,Sheet9!A:B,2,0)</f><v>'.$err.'</v></c>';
+            $xml = (string) preg_replace('#<c r="'.$ref.'"[^>]*?(/>|>.*?</c>)#s', $cell, $xml, 1, $n);
             $this->assertSame(1, $n, "fixture 里找不到格子 {$ref}");
         }
         $zip->addFromString('xl/worksheets/sheet1.xml', $xml);
@@ -290,6 +293,30 @@ class InventoryImportTest extends TestCase
     }
 
     /**
+     * 库存日期是上传当天的北京时间（3.3），和服务器、应用设的时区无关（测试 f8cb879 建议）：
+     * 时区设成东京、东京时间 12-05 0:30 上传（北京时间 12-04 23:30），库存日期是 12-04。
+     */
+    public function test_stock_date_is_beijing_upload_day(): void
+    {
+        $this->makeProducts(['INV-A']);
+        $this->actingAs($this->makeUser());
+        $tz = date_default_timezone_get();
+        $appTz = config('app.timezone');
+        try {
+            config(['app.timezone' => 'Asia/Tokyo']);
+            date_default_timezone_set('Asia/Tokyo');
+            $this->travelTo(CarbonImmutable::parse('2026-12-05 00:30:00', 'Asia/Tokyo'));
+            $id = $this->importAndCommit($this->sheet([$this->line('INV-A', ['CG' => 1])]));
+            $this->assertSame('2026-12-04', ImportBatch::query()->find($id)->summary['stock_date']);
+            $this->assertSame('2026-12-04', StockItem::query()->first()->updated_on->format('Y-m-d'));
+            $this->assertSame('2026-12-04', $this->getJson('/api/stock/detail?sku=INV-A')->json('changes.0.stock_date'));
+        } finally {
+            date_default_timezone_set($tz);
+            config(['app.timezone' => $appTz]);
+        }
+    }
+
+    /**
      * 找主表（3.3 文件要求）：没登记的列（新仓库X、在途）忽略、不拦；前 10 行里没有「sku + 至少 3 个已登记仓库列」的页是解析失败；
      * 文件里缺的仓库列列在 missing_warehouses。
      */
@@ -374,7 +401,9 @@ class InventoryImportTest extends TestCase
             $this->line('INV-E', ['大健云美西' => 1, 'CG' => 4]),
         ]);
         $file = $this->withFormulaErrors(XlsxFixture::upload(['1' => $rows], 'f.xlsx'),
-            ['H2' => '#N/A', 'C3' => '#REF!', 'H4' => '#VALUE!', 'C5' => '#DIV/0!', 'M6' => '#N/A', 'N6' => '#REF!']);
+            ['H2' => '#N/A', 'C3' => '#REF!', 'H4' => '#VALUE!', 'C5' => '#DIV/0!', 'M6' => '#N/A', 'N6' => '#REF!',
+                // 带公式、缓存值是数字或文字的格子照常读（测试 f8cb879 复测要求）：INV-E 的 SKU 是公式算出的文字，大健云美西是公式算出的 7
+                'B6' => '<c r="B6" t="str"><f>"INV-"&amp;"E"</f><v>INV-E</v></c>', 'C6' => '<c r="C6"><f>3+4</f><v>7</v></c>']);
         $res = $this->postJson('/api/imports', ['kind' => 'inventory', 'file' => $file])->assertCreated();
         $this->assertEquals(['new' => 1, 'update' => 0, 'same' => 0, 'fail' => 4], $res->json('summary.counts'));
         $msgs = collect($this->getJson('/api/imports/'.$res->json('id').'/rows')->json('data'))->pluck('message', 'row_no');
@@ -382,10 +411,11 @@ class InventoryImportTest extends TestCase
         $this->assertSame('C 列 大健云美西：「#REF!」不是数字', $msgs[3]);
         $this->assertSame('H 列 一诺美西：「#VALUE!」不是数字', $msgs[4]);
         $this->assertSame('C 列 大健云美西：「#DIV/0!」不是数字', $msgs[5]);
-        $this->assertSame('表里海外仓合计 #REF!，系统相加 1；表里总库存合计 5，系统相加 1', $msgs[6], 'CG 没权限，错误值不影响这一行（按 0 相加）；合计列错误值只提示');
+        $this->assertSame('表里海外仓合计 #REF!，系统相加 7；表里总库存合计 5，系统相加 7', $msgs[6], 'CG 没权限，错误值不影响这一行（按 0 相加）；合计列错误值只提示');
 
         $this->postJson('/api/imports/'.$res->json('id').'/commit')->assertOk();
         $this->assertSame(['INV-E'], StockItem::query()->pluck('sku')->all(), '出错的 4 行都没有按 0 入库');
+        $this->assertSame(['大健云美西' => 7], $this->stockOf('INV-E'), '公式算出的数照常入库');
         $path = $this->get('/api/imports/'.$res->json('id').'/failures')->assertOk()->baseResponse->getFile()->getPathname();
         $read = collect(iterator_to_array((new SpreadsheetReader($path))->rows(), false))->keyBy('row');
         $this->assertSame('#N/A', $read[2]['values'][7], '失败文件里保留错误值原文');
@@ -437,14 +467,20 @@ class InventoryImportTest extends TestCase
             $this->line('SET-K-2OF2', ['商仓美西' => 38, '大健云美西' => 15]),
         ]), 'b.xlsx');
 
+        Product::query()->create(['sku' => 'INV-A-T', 'status' => '在售', 'main_sku' => 'INV-A']);
         $d = $this->getJson('/api/stock/detail?sku=INV-A')->assertOk();
         $this->assertTrue($d->json('has_record'));
+        $this->assertSame(['INV-A', 'INV-A-T'], $d->json('product.siblings'), '主 SKU 排第一');
+        $this->assertSame(['INV-A', 'INV-A-T'], $this->getJson('/api/stock/detail?sku=INV-A-T')->json('product.siblings'));
         $this->assertSame([ImportBatch::find($second)->batch_no, ImportBatch::find($first)->batch_no], array_column($d->json('changes'), 'batch_no'));
         $this->assertSame([['大健云美西', 5, 3], ['CG', 0, 2]], array_map(fn ($c) => [$c['name'], $c['from'], $c['to']], $d->json('changes.0.changes')));
         $this->assertSame('tester', $d->json('changes.0.user'));
 
         $set = $this->getJson('/api/stock/detail?sku=SET-K-1OF2')->assertOk();
         $this->assertSame('SET-K', $set->json('set_sku'));
+        $this->assertSame('SET-K', $set->json('sku'), '点分件按整套显示');
+        $this->assertSame(['sku' => 'SET-K-1OF2', 'index' => 1, 'total' => 2], $set->json('part'));
+        $this->assertSame([], $set->json('product.siblings'), '同一主 SKU 不列分件，只有整套自己时不显示（测试 f8cb879 问题 2）');
         $this->assertFalse($set->json('set.missing'));
         $ids = Warehouse::query()->pluck('id', 'name');
         $this->assertSame(38, $set->json('set.by_wh.'.$ids['商仓美西']));

@@ -1,11 +1,12 @@
 <template>
-    <OverlayPanel wide eyebrow="SKU DETAIL" :title="d?.set_sku ?? current" :sub="subText" @close="emit('close')">
+    <OverlayPanel wide eyebrow="SKU DETAIL" :title="d?.sku ?? current" :sub="subText" @close="emit('close')">
         <template v-if="d">
             <div v-if="d.product.planned" style="margin-bottom: 10px"><Pill type="info" no-dot>计划上架</Pill> <span class="muted tiny">上架日期还没到，不判断无动销</span></div>
-            <div v-if="d.set_sku && d.set_sku !== current" style="margin-bottom: 10px"><Notice>{{ current }} 是组装分件，按整套 {{ d.set_sku }} 显示</Notice></div>
-            <div v-if="d.product.siblings.length" class="filter-chips" style="margin-bottom: 10px">
-                <span class="muted tiny">同一主 SKU：</span>
-                <button v-for="s in d.product.siblings" :key="s" class="tag" type="button" style="cursor: pointer" @click="current = s">{{ s }}</button>
+            <!-- 原型：分件提示「…；销量和补货按整套 X 计算，下面显示整套的数据」，销量和补货那半句随第一批 ④ 补上 -->
+            <div v-if="d.part" style="margin-bottom: 10px"><Notice>{{ d.part.sku }} 是组装分件（{{ d.sku }} 第 {{ d.part.index }}/{{ d.part.total }} 件），下面显示整套的数据。</Notice></div>
+            <div v-if="d.product.siblings.length" class="filter-chips" style="margin-bottom: 12px">
+                <span class="fl">同一主 SKU</span>
+                <button v-for="s in d.product.siblings" :key="s" class="chip" :class="{ on: s === d.sku }" type="button" @click="current = s">{{ s }}</button>
             </div>
 
             <!-- 各仓可售（inventory.view）：只含有权限、并在库存页选中的仓库 -->
@@ -77,6 +78,7 @@ import type { StockDetail } from '@/types';
 
 /**
  * SKU 详情抽屉（需求说明 v1.14 3.14，D-SKU详情）。这一批（第一批 ③）只有头部和 inventory.view 的两块：
+ * - 头部：点分件按整套显示（头部资料取整套）；「同一主 SKU」只列不是分件的 SKU，只有一个时不显示（原型同此）；
  * - 各仓可售：只含本人有权限、并在库存页选中的仓库；没有库存记录显示「没有库存记录」（D-无库存记录）；
  *   组装产品（点分件也按整套显示）按仓库列出各分件和可售套数，有分件没有库存记录时整套缺项（D-组装、v1.12）；
  * - 库存变更记录：库存日期、批次号（点了去批次详情）、导入人、各仓「原值 → 新值」，只列有权限的仓库，变化全在没权限的仓库时显示「无变化」。
@@ -131,8 +133,8 @@ async function load() {
 }
 watch(current, load, { immediate: true });
 
-/** 「商品资料」：到商品清单打开这个 SKU 的商品详情。 */
+/** 「商品资料」：到商品清单打开这个 SKU 的商品详情（点分件时打开整套，和抽屉显示的一致）。 */
 function toProduct() {
-    router.push({ name: 'products', query: { detail: current.value } });
+    router.push({ name: 'products', query: { detail: d.value?.sku ?? current.value } });
 }
 </script>

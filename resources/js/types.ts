@@ -268,7 +268,10 @@ export interface StockChangeItem {
 
 /** SKU 详情里库存两块的数据（3.14）：各仓可售（组装产品按整套）和库存变更记录。 */
 export interface StockDetail {
+    /** 显示的 SKU：点分件时是整套。 */
     sku: string;
+    /** 点的是组装分件时：分件 SKU、第几件、共几件。 */
+    part: { sku: string; index: number; total: number } | null;
     product: { main_sku: string | null; spu: string | null; grade: string | null; status: string; launch_date: string | null; planned: boolean; siblings: string[] };
     set_sku: string | null;
     warehouses: WarehouseInfo[];

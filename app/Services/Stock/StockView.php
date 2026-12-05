@@ -100,15 +100,18 @@ class StockView
             $qty[$l->sku][(int) $l->warehouse_id] = (int) $l->qty;
         }
 
-        // 头部（3.14）：所属主 SKU、SPU、等级、状态、上架日期（今天之后为计划上架）、同一主 SKU 下的其他 SKU（点了切换）
-        $main = $product->main_sku ?: $product->sku;
+        // 头部（3.14，原型 openSkuDrawer）：点分件按整套显示，头部取整套的资料；「同一主 SKU」只列不是分件的 SKU
+        // （主 SKU 排第一，其余按 SKU 排），只有它自己时不列（测试 f8cb879 问题 2）
+        $base = $product->set_sku ? (Product::query()->where('sku', $product->set_sku)->first() ?? $product) : $product;
+        $main = $base->main_sku ?: $base->sku;
         $siblings = Product::query()->where(fn ($q) => $q->where('sku', $main)->orWhere('main_sku', $main))
-            ->where('sku', '!=', $product->sku)->orderBy('sku')->limit(50)->pluck('sku')->all();
+            ->whereNull('set_sku')->orderByRaw('sku = ? DESC', [$main])->orderBy('sku')->limit(50)->pluck('sku')->all();
         $out = [
-            'sku' => $product->sku,
-            'product' => ['main_sku' => $product->main_sku, 'spu' => $product->spu, 'grade' => $product->grade, 'status' => $product->status,
-                'launch_date' => $product->launch_date?->format('Y-m-d'), 'planned' => $product->launch_date !== null && $product->launch_date->isAfter(today()),
-                'siblings' => $siblings],
+            'sku' => $base->sku,
+            'part' => $product->set_sku ? ['sku' => $product->sku, 'index' => $product->set_index, 'total' => $product->set_total] : null,
+            'product' => ['main_sku' => $base->main_sku, 'spu' => $base->spu, 'grade' => $base->grade, 'status' => $base->status,
+                'launch_date' => $base->launch_date?->format('Y-m-d'), 'planned' => $base->launch_date !== null && $base->launch_date->isAfter(today()),
+                'siblings' => count($siblings) > 1 ? $siblings : []],
             'set_sku' => $setSku,
             'warehouses' => $whs->map(fn ($w) => ['id' => $w->id, 'name' => $w->name, 'kind' => $w->kind])->values()->all(),
             'has_record' => $parts->isEmpty() ? isset($recorded[$product->sku]) : null,
