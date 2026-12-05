@@ -19,6 +19,14 @@ const router = createRouter({
                 { path: '', name: 'home', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
                 { path: 'welcome', name: 'welcome', component: () => import('@/pages/WelcomePage.vue'), meta: { title: '欢迎' } },
                 {
+                    path: 'products', name: 'products', component: () => import('@/pages/products/ProductsPage.vue'),
+                    meta: { title: '商品清单', perm: 'products.view' },
+                },
+                {
+                    path: 'imports/products', name: 'import-products', component: () => import('@/pages/imports/ProductImportPage.vue'),
+                    meta: { title: '导入商品清单', perm: 'products.manage' },
+                },
+                {
                     path: 'system/users', name: 'users', component: () => import('@/pages/system/UsersPage.vue'),
                     meta: { title: '用户管理', perm: 'admin.users' },
                 },

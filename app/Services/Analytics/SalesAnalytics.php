@@ -109,8 +109,9 @@ class SalesAnalytics
             ->orderByDesc('qty')->get();
 
         $bySku = $base()->leftJoin('products', 'products.sku', '=', 'ship_lines.sku')
-            ->groupBy('ship_lines.sku', 'products.name', 'products.category')
-            ->selectRaw('ship_lines.sku, products.name, products.category, SUM(qty) qty, COUNT(*) lines_count, COUNT(DISTINCT store_id, order_key) orders')
+            // 商品资料用 SPU、类型（v0.1.0 的商品名称、分类已去掉）；订单数与 SKU 销量在第一批 ④ 按 3.6 重做
+            ->groupBy('ship_lines.sku', 'products.spu', 'products.type')
+            ->selectRaw('ship_lines.sku, products.spu AS name, products.type AS category, SUM(qty) qty, COUNT(*) lines_count, COUNT(DISTINCT store_id, order_key) orders')
             ->orderByDesc('qty')->get();
 
         $daily = $base()->groupBy('order_date')
@@ -189,7 +190,8 @@ class SalesAnalytics
                 $p->lead_days ?? $leadDefault,
                 $p->safety_days ?? $safetyDefault,
             );
-            $rows[] = ['sku' => $sku, 'name' => $p?->name, 'category' => $p?->category, 'tier' => $p?->tier,
+            // 商品资料：v1 起用 SPU、类型、等级（v0.1.0 的商品名称、分类、分层已去掉）；动销与补货页在第一批 ④ 按 3.8 重做
+            $rows[] = ['sku' => $sku, 'spu' => $p?->spu, 'type' => $p?->type, 'grade' => $p?->grade,
                 'product_status' => $p?->status, 'in_master' => (bool) $p, 'stock_by_wh' => $st['by_wh'] ?? (object) []] + $row;
         }
 

@@ -2,8 +2,11 @@
 
 namespace Tests\Support;
 
+use DateTimeInterface;
 use Illuminate\Http\UploadedFile;
+use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
@@ -28,7 +31,9 @@ final class XlsxFixture
             }
             $writer->getCurrentSheet()->setName($name);
             foreach ($rows as $row) {
-                $writer->addRow(Row::fromValues($row));
+                // 日期值写成带日期格式的单元格，和 Excel 里的日期单元格一样（读回来是日期对象）
+                $writer->addRow(new Row(array_map(fn ($v) => $v instanceof DateTimeInterface
+                    ? Cell::fromValue($v, new Style(format: 'yyyy-mm-dd')) : Cell::fromValue($v), array_values($row))));
             }
             $first = false;
         }
@@ -53,7 +58,7 @@ final class XlsxFixture
             'name' => '测试客户', 'addr' => '1 Test St', 'city' => 'Testville', 'state' => 'CA', 'zip' => '90000', 'phone' => '000-000'];
         $o += $d;
 
-        return [1, $o['wh'], $o['mark'], $o['ship_date'], $o['label'], $o['date'] instanceof \DateTimeInterface ? $o['date'] : new \DateTimeImmutable($o['date']),
+        return [1, $o['wh'], $o['mark'], $o['ship_date'], $o['label'], $o['date'] instanceof DateTimeInterface ? $o['date'] : new \DateTimeImmutable($o['date']),
             $o['order'], $o['tracking'], $o['psku'], $o['sku'], $o['k'], $o['qty'], $o['cost'], $o['price'], $o['name'], $o['addr'], null,
             $o['city'], $o['state'], $o['zip'], $o['phone']];
     }

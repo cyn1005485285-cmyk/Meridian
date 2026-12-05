@@ -211,3 +211,10 @@ table.data td:first-child, table.data th:first-child { white-space: nowrap; }
   .toolbar .search-field { min-width: 0 !important; flex: 1 1 180px; }
   .kv { grid-template-columns: 90px 1fr; }
 }
+/* 680px 以下：点顶栏菜单按钮打开侧栏后，点菜单项会重新渲染并收起 */
+
+/* v1.5 动销与补货：积压、异动筛选标签里的计数颜色 */
+.chip b { margin-left: 2px; font-weight: 700; }
+.chip:not(.on) b.warn-t { color: #a56812; }
+.chip:not(.on) b.bad-t { color: #bd4646; }
+.chip:not(.on) b.good-t { color: #087c5c; }
