@@ -19,8 +19,11 @@ export interface MenuGroup {
 export const MENU: MenuGroup[] = [
     { label: '经营', items: [] }, // 看板、订单数与 SKU 销量、订单与出库明细、待补录单价和成本
     { label: '库存', items: [] }, // 库存、动销与补货
-    { label: '导入', items: [] }, // 导入发货表、导入库存表、导入商品清单、导入记录
-    { label: '商品', items: [] }, // 商品清单
+    {
+        label: '导入', // 以后还有导入发货表、导入库存表、导入记录（第一批 ②③）
+        items: [{ name: 'import-products', title: '导入商品清单', icon: 'upload', perm: 'products.manage' }],
+    },
+    { label: '商品', items: [{ name: 'products', title: '商品清单', icon: 'box', perm: 'products.view' }] },
     { label: '主数据', items: [] }, // 店铺与平台标签、仓库与表头写法、非真实发货关键词、汇率
     {
         label: '系统',

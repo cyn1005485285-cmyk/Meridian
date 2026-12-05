@@ -112,9 +112,19 @@ class SpreadsheetReader
         return $out;
     }
 
-    /** 取单元格的值：公式取 Excel 保存时算好的结果，空单元格和空字符串返回 null，日期单元格返回日期对象；时长等其他类型不认，返回 null。 */
+    /**
+     * 取单元格的值：公式取 Excel 保存时算好的结果，空单元格和空字符串返回 null，日期单元格返回日期对象；时长等其他类型不认，返回 null。
+     * 日期格式的单元格里存的数字超出日期范围时（如在 yyyy-mm-dd 格式的格子里手打 20250618，Excel 显示 ####），
+     * OpenSpout 转不成日期、给的是错误单元格，这时按原来的数字返回，由各导入自己判断（商品上架日期按 8 位年月日认，需求说明 3.4）。
+     * #N/A 这类真正的错误值仍返回 null。
+     */
     private static function cellValue(Cell $cell): mixed
     {
+        if ($cell instanceof Cell\ErrorCell) {
+            $raw = $cell->getRawValue();
+
+            return is_numeric($raw) ? $raw + 0 : null;
+        }
         if ($cell instanceof Cell\FormulaCell) {
             $v = $cell->getComputedValue();
         } elseif ($cell instanceof Cell\EmptyCell) {

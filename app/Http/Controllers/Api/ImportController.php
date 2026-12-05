@@ -5,12 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ImportBatch;
 use App\Services\Import\ImportService;
-use App\Services\Import\ProductImporter;
+use App\Services\Product\ProductTemplate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** 导入中心：发货情况表、可用库存表、商品清单 */
@@ -67,11 +68,16 @@ class ImportController extends Controller
         return response()->json($this->present($batch, $request->user(), true));
     }
 
-    /** 批次里的问题行（失败、冲突等），可按状态和关键字筛选、分页；counts 是各状态的行数。 */
+    /** 批次里的逐行结果（商品清单每行都有，发货表、库存表是问题行），可按状态和关键字筛选、分页；counts 是各状态的行数。 */
     public function rows(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeView($request, $batch);
-        $q = $batch->rows()->orderBy('id');
+        $q = $batch->rows();
+        // problems_first：失败、冲突、无权限的行排在前面（预览默认先显示问题行，需求说明 2.4「导入流程」）
+        if ($request->boolean('problems_first')) {
+            $q->orderByRaw("status IN ('fail', 'conflict', 'denied') DESC");
+        }
+        $q->orderBy('id');
         if ($status = $request->input('status')) {
             $q->whereIn('status', (array) $status);
         }
@@ -81,7 +87,8 @@ class ImportController extends Controller
         $page = $q->paginate(min(200, max(10, (int) $request->input('per_page', 50))));
 
         return response()->json([
-            'data' => collect($page->items())->map(fn ($r) => $r->only(['id', 'sheet', 'row_no', 'status', 'field', 'message', 'ref'])),
+            // data 里是每行的补充信息（商品清单：所属主 SKU）
+            'data' => collect($page->items())->map(fn ($r) => $r->only(['id', 'sheet', 'row_no', 'status', 'field', 'message', 'ref', 'data'])),
             'total' => $page->total(), 'page' => $page->currentPage(), 'per_page' => $page->perPage(),
             'counts' => $batch->rows()->selectRaw('status, COUNT(*) n')->groupBy('status')->pluck('n', 'status'),
         ]);
@@ -96,12 +103,27 @@ class ImportController extends Controller
         return response()->streamDownload(function () use ($skus) {
             $w = new Writer;
             $w->openToFile('php://output');
-            $w->addRow(Row::fromValues(ProductImporter::TEMPLATE_HEADERS));
+            $w->addRow(Row::fromValues(ProductTemplate::headers()));
             foreach ($skus as $sku) {
                 $w->addRow(Row::fromValues([$sku]));
             }
             $w->close();
         }, '待建档SKU_导入记录'.$batch->id.'.xlsx');
+    }
+
+    /**
+     * 下载失败文件（D-失败文件）：原表格式，只含失败行，最后加「失败原因」列。能看这个批次的人就能下载
+     * （目前只有商品清单，没有客户资料；发货表的失败文件含客户资料，第一批 ② 按 3.2 另加权限判断）。
+     */
+    public function failures(Request $request, ImportBatch $batch): BinaryFileResponse
+    {
+        $this->authorizeView($request, $batch);
+        abort_unless(in_array($batch->status, ['previewed', 'committed'], true) && ($batch->summary['counts']['fail'] ?? 0) > 0, 404, '这个批次没有失败行');
+        $path = tempnam(sys_get_temp_dir(), 'fail');
+        $this->imports->writeFailureFile($batch, $path);
+        $base = pathinfo($batch->original_name, PATHINFO_FILENAME);
+
+        return response()->download($path, "失败行_{$base}_导入记录{$batch->id}.xlsx")->deleteFileAfterSend();
     }
 
     /** 重新预览：换选业务页（发货表）、工作表或库存日期（库存表）后再解析一次。只有上传人能操作。 */
@@ -137,7 +159,7 @@ class ImportController extends Controller
     public function discard(Request $request, ImportBatch $batch): JsonResponse
     {
         $this->authorizeOwnerAction($request, $batch);
-        $this->imports->discard($batch);
+        $this->imports->discard($batch, $request->user());
 
         return response()->json(['ok' => true]);
     }

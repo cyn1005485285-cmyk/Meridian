@@ -16,8 +16,11 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * 导入流程：上传 → 预览 → 确认入库 → （可撤销）。
+ * 导入流程：上传 → 预览 → 确认入库。
  * 小文件当场处理；超过 IMPORT_SYNC_MAX_BYTES 的文件交给后台队列（ProcessImport）。
+ * 确认入库时按当时的库重新校验（v1.10，需求说明 3.2 流程第 4 步）：目前商品清单已按此实现——
+ * 结果和预览不同就不入库，批次留在「已预览」（待确认），summary.changed_on_commit 标记提示用户核对后再确认。
+ * 发货表、库存表的重新校验和撤销功能的去掉，在第一批 ②③ 按需求说明当前确认版本调整（D-无撤销）。
  */
 class ImportService
 {
@@ -54,7 +57,8 @@ class ImportService
 
     /**
      * 保存上传的文件，生成一条导入记录。
-     * 同一个文件已经完整入库过（没有失败行）时拒绝；上次有失败行则允许重传（补好商品或标签后再导一次）。
+     * 发货表、库存表：同一个文件已经完整入库过（没有失败行）时拒绝；上次有失败行则允许重传（v0.1.0 的做法，第一批 ② 按 K-同文件改）。
+     * 商品清单不做同文件拦截（v1.11，知识库 03 #54、#59）：一模一样的文件可以再传，没变化的行显示「无变化」。
      */
     public function upload(User $user, string $kind, UploadedFile $file): ImportBatch
     {
@@ -66,7 +70,7 @@ class ImportService
             throw new ImportProblem($ext === 'xls' ? '这是旧版 .xls 文件，请在 Excel 或 WPS 里另存为 .xlsx 后再上传' : '只支持 .xlsx 文件');
         }
         $sha = hash_file('sha256', $file->getRealPath());
-        $previous = ImportBatch::query()->where('kind', $kind)->where('file_sha256', $sha)
+        $previous = $kind === ImportBatch::KIND_PRODUCTS ? null : ImportBatch::query()->where('kind', $kind)->where('file_sha256', $sha)
             ->where('status', 'committed')->latest('id')->first();
         if ($previous) {
             $c = $previous->summary['counts'] ?? [];
@@ -150,6 +154,13 @@ class ImportService
             if ($batch->summary['reupload_of'] ?? null) {
                 $summary['reupload_of'] = $batch->summary['reupload_of'];
             }
+            if ($write && ($summary['changed'] ?? false)) {
+                // 预览后库里的数据变了：这次不入库，按最新结果刷新预览，回到「已预览」等用户核对后再确认
+                unset($summary['changed']);
+                $batch->forceFill(['summary' => $summary + ['changed_on_commit' => true], 'status' => 'previewed', 'progress' => 100])->save();
+
+                return;
+            }
             $batch->forceFill([
                 'summary' => $summary,
                 'status' => $write ? 'committed' : 'previewed',
@@ -179,10 +190,12 @@ class ImportService
             throw new AuthorizationException('只能撤销自己的导入，或需要「撤销任何人的导入」权限');
         }
         $this->assertStatus($batch, ['committed']);
+        if ($batch->kind === ImportBatch::KIND_PRODUCTS) {
+            throw new ImportProblem('商品清单导入不能撤销：要改回原值请到商品清单页面编辑', 'revoke_blocked');
+        }
         $result = Cache::lock('import-commit:'.$batch->kind, 600)->block(60, fn () => match ($batch->kind) {
             ImportBatch::KIND_SHIPPING => app(ShippingImporter::class)->revoke($batch),
             ImportBatch::KIND_INVENTORY => app(InventoryImporter::class)->revoke($batch),
-            ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->revoke($batch),
             default => throw new ImportProblem('未知的导入类型：'.$batch->kind),
         });
         $batch->forceFill(['status' => 'revoked', 'revoked_at' => now(), 'revoked_by' => $user->id])->save();
@@ -191,13 +204,29 @@ class ImportService
         return $result;
     }
 
-    /** 放弃未入库的上传，删除文件 */
-    public function discard(ImportBatch $batch): void
+    /**
+     * 放弃未入库的上传：删除上传的文件和预览结果，批次状态改成「已放弃」，记操作日志（谁放弃的、批次号、文件名、上传人；需求说明 v1.12 3.5）。
+     */
+    public function discard(ImportBatch $batch, ?User $by = null): void
     {
         $this->assertStatus($batch, ['uploaded', 'previewed', 'failed']);
         Storage::disk('local')->delete($batch->stored_path);
         $batch->rows()->delete();
         $batch->forceFill(['status' => 'discarded'])->save();
+        Audit::log('放弃导入', $batch->kindName().' #'.$batch->id,
+            $batch->original_name.'（上传人：'.($batch->user->name ?? $batch->user_id).'）', $by?->id);
+    }
+
+    /**
+     * 生成失败文件（D-失败文件）写到 path：原表格式，只含失败行，最后加「失败原因」列。目前商品清单支持；
+     * 发货表、库存表的失败文件在第一批 ②③ 做。
+     */
+    public function writeFailureFile(ImportBatch $batch, string $path): void
+    {
+        match ($batch->kind) {
+            ImportBatch::KIND_PRODUCTS => app(ProductImporter::class)->writeFailureFile($batch, $path),
+            default => throw new ImportProblem('这类导入还不能下载失败文件'),
+        };
     }
 
     /** 后台任务是否在运行：最近 2 分钟内有心跳（AppServiceProvider 里每轮循环更新）就算在运行。 */

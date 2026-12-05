@@ -69,3 +69,104 @@ export interface PermissionGroup {
     name: string;
     items: { key: string; label: string }[];
 }
+
+/**
+ * 商品清单列表里的一行（/api/products，需求说明 v1.12 3.1）。
+ * 数字以字符串返回（去掉末尾的 0）；没有「查看采购价」权限时没有 purchase_price、price_currency 两个字段。
+ */
+export interface ProductRow {
+    id: number;
+    sku: string;
+    main_sku: string | null;
+    /** 组装分件：整套 SKU、第几件、共几件 */
+    set_sku: string | null;
+    set_index: number | null;
+    set_total: number | null;
+    /** 是不是组装产品的整套 SKU（有分件挂在下面） */
+    is_set: boolean;
+    spu: string | null;
+    style: string | null;
+    type: string | null;
+    size_in: string | null;
+    grade: string | null;
+    status: string;
+    launch_date: string | null;
+    /** 计划上架：上架日期在今天之后 */
+    planned: boolean;
+    purchase_price?: string | null;
+    price_currency?: string | null;
+    factory: string | null;
+    lead_days: number | null;
+    safety_days: number | null;
+    has_image: boolean;
+    /** 图片版本号，图片换了地址跟着变，浏览器不会用旧的缓存 */
+    image_version: string | null;
+    updated_by: string | null;
+    updated_at: string | null;
+}
+
+/** 商品详情（/api/products/{id}）：列表字段加上全部资料、换算值和关联 SKU。 */
+export interface ProductDetail extends ProductRow {
+    has_light: string | null;
+    light_type: string | null;
+    blade_material: string | null;
+    blade_count: number | null;
+    remark: string | null;
+    box_length_cm: string | null;
+    box_width_cm: string | null;
+    box_height_cm: string | null;
+    gross_weight_kg: string | null;
+    net_weight_kg: string | null;
+    /** 外箱长宽高换算成英寸 */
+    box_in: [string, string, string] | null;
+    cbm: string | null;
+    gross_weight_lb: string | null;
+    net_weight_lb: string | null;
+    created_by: string | null;
+    created_at: string | null;
+    /** 关联 SKU：同一主 SKU 下的其他 SKU 或组装分件（新增、编辑接口不返回） */
+    related?: { id: number; sku: string; relation: string; factory: string | null; status: string }[];
+}
+
+/** 商品清单列表接口的返回：当前页、总数、统计卡片个数、「最新工厂」下拉选项、提前期和安全天数的默认值。 */
+export interface ProductListResponse {
+    data: ProductRow[];
+    total: number;
+    page: number;
+    per_page: number;
+    stats: { total: number; mains: number; aliases: number; parts: number; incomplete: number; no_launch: number };
+    options: { factory: string[] };
+    defaults: { lead_days: number; safety_days: number };
+}
+
+/**
+ * 导入批次（/api/imports）。status：uploaded / previewing / committing 处理中，previewed 待确认，committed 已完成，failed 解析失败。
+ * summary 里是预览统计；商品清单还有 price_ignored（采购价列已忽略）、changed_on_commit（确认时数据有变化，已刷新预览）。
+ */
+export interface ImportBatch {
+    id: number;
+    kind: 'shipping' | 'inventory' | 'products';
+    kind_name: string;
+    status: string;
+    original_name: string;
+    progress: number;
+    error: string | null;
+    user: { id: number; name: string } | null;
+    created_at: string | null;
+    committed_at: string | null;
+    counts: Record<string, number> | null;
+    is_owner: boolean;
+    summary?: Record<string, unknown> | null;
+}
+
+/** 导入批次里的一行结果（/api/imports/{id}/rows）。商品清单的 data.main 是所属主 SKU。 */
+export interface ImportRowItem {
+    id: number;
+    sheet: string | null;
+    row_no: number | null;
+    status: string;
+    field: string | null;
+    message: string | null;
+    ref: string | null;
+    data: { main?: string | null } | null;
+}

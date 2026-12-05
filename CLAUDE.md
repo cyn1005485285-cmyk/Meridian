@@ -24,7 +24,8 @@ php artisan test                       # PHPUnit（MySQL 库 meridian_test）
   - 系统管理员通过 `Gate::before` 拥有全部权限；「角色与权限」不是权限点，接口用 `admin` 中间件按是否持有「系统管理员」角色判断。
   - seed 会删除清单里已经去掉的权限点。内置角色的初始权限只在角色第一次创建时写入；已在用的库要调整内置角色的默认勾选，另写迁移（参考 `2026_12_03_200000_apply_v1_permission_defaults.php`，只加不减）。
 - `app/Services/DataScope.php`：数据范围（订单按店铺、库存按仓库授权）。所有订单、动销、库存查询都必须经过它。
-- `app/Services/Import/`：发货情况表、可用库存表、商品清单的导入（上传 → 预览 → 确认入库 → 可撤销）。
+- `app/Services/Import/`：发货情况表、可用库存表、商品清单的导入（上传 → 预览 → 确认入库）。v1.10 确认入库时按当时的库重新校验，和预览不同就不入库、刷新预览（商品清单已实现，发货表、库存表在第一批 ②③ 改）；发货表、库存表不做撤销（D-无撤销）。
+- `app/Services/Product/`：商品字段和关系的校验规则（`ProductRules`，页面编辑和导入共用）、导入模板生成（`ProductTemplate`，xlsx 不进 Git，由程序生成）。
 - `app/Services/Shipping/OrderRules.php`：计单规则和出库行唯一键；`LineClassifier.php`：行类别（正常/补发/送测/非真实发货/无公司SKU）。
 - `app/Services/Analytics/SalesAnalytics.php`：订单数、SKU 销量、动销与补货公式。
 - `app/Services/Stock/`：库存来源接口（以后对接三方海外仓），一期只有手动上传。

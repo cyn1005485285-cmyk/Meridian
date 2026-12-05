@@ -27,7 +27,8 @@ class StockController extends Controller
             $request->integer('snapshot_id') ?: null,
         );
         $kinds = collect($stock['warehouses'])->pluck('kind', 'id');
-        $names = Product::query()->whereIn('sku', array_keys($stock['by_sku']))->pluck('name', 'sku');
+        // 搜索时也匹配 SPU（v0.1.0 是商品名称）；库存页在第一批 ③ 按 3.7 重做
+        $names = Product::query()->whereIn('sku', array_keys($stock['by_sku']))->pluck('spu', 'sku');
         $q = trim((string) $request->input('q'));
         $rows = [];
         $totals = ['overseas' => 0, 'total' => 0, 'by_wh' => []];
