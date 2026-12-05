@@ -41,6 +41,7 @@
                 <template v-else>
                     <Notice v-if="summary.changed_on_commit" type="warn">预览后数据有变化，已按最新数据重新校验，请核对后再确认</Notice>
                     <Notice v-if="summary.price_ignored" type="warn">当前身份没有「查看采购价」权限，模板里的最新采购价、采购价币种列已忽略。</Notice>
+                    <Notice v-if="Number(summary.skipped_examples)">跳过 {{ summary.skipped_examples }} 行模板示例（备注以「示例：」开头）</Notice>
                     <Notice v-if="batch.error" type="bad">{{ batch.error }}</Notice>
                 </template>
             </div>
@@ -111,6 +112,7 @@ import type { ImportBatch, ImportRowItem } from '@/types';
  * 导入商品清单（需求说明 v1.12 3.4，原型「导入商品清单」）：上传文件 → 校验预览 → 完成。
  * - 预览：统计卡片（新增、更新、无变化、失败，可以点了只看这一类），逐行结果表（失败的行排在前面）；
  * - 确认时后端按当时的库重新校验，和预览不同就不入库、刷新预览并黄色提示，再点确认才入库（v1.10）；
+ * - 备注以「示例：」开头的模板示例行，后端跳过，顶部提示跳过了几行（知识库 03 #62）；
  * - 「重新选择文件」放弃这次上传（后端记操作日志）；完成后可以下载失败文件。
  * 大文件在后台处理：页面每 1.5 秒查一次进度。
  */

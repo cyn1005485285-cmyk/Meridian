@@ -24,6 +24,9 @@ use OpenSpout\Writer\XLSX\Writer;
  */
 class ProductImporter
 {
+    /** 模板示例行的备注开头：导入时跳过这些行（知识库 03 #62）。 */
+    public const EXAMPLE_PREFIX = '示例：';
+
     /** 每个字段认的表头写法：模板列名，外加去掉单位的写法（如「尺寸」「提前期」）。表头比较时忽略空格、括号和大小写。 */
     public static function aliases(): array
     {
@@ -56,7 +59,7 @@ class ProductImporter
             unset($cols['purchase_price'], $cols['price_currency']);
         }
 
-        $rows = $this->readRows($reader, $sheet, $hdrRow, $cols);
+        [$rows, $skipped] = $this->readRows($reader, $sheet, $hdrRow, $cols);
         $existing = Product::query()->get()->keyBy(fn (Product $p) => mb_strtoupper($p->sku));
         $this->resolve($rows, $existing);
 
@@ -69,6 +72,8 @@ class ProductImporter
             'sheet' => $sheet, 'counts' => $counts, 'fingerprint' => $fingerprint, 'price_ignored' => $priceIgnored,
             'columns' => array_map(fn ($f) => ProductRules::FIELDS[$f][0], array_keys($cols)),
             'missing_launch_column' => ! isset($cols['launch_date']),
+            // 跳过的模板示例行数（备注以「示例：」开头，知识库 03 #62），预览顶部提示
+            'skipped_examples' => $skipped,
         ];
 
         if ($write && $fingerprint !== ($batch->summary['fingerprint'] ?? null)) {
@@ -138,15 +143,18 @@ class ProductImporter
     }
 
     /**
-     * 逐行读出各字段并检查格式；整行都空的跳过。公司SKU 为空、格式不对的行标为失败；同一个 SKU 出现多次的，每一行都失败。
+     * 逐行读出各字段并检查格式，返回 [各行, 跳过的模板示例行数]。
+     * 整行都空的跳过；备注以「示例：」开头的是模板示例行，也跳过：不入库、不计入统计、不进失败文件（需求说明 3.4，知识库 03 #62）。
+     * 公司SKU 为空、格式不对的行标为失败；同一个 SKU 出现多次的，每一行都失败。
      *
      * @param  array<string, int>  $cols
-     * @return array<int, array<string, mixed>>
+     * @return array{0: array<int, array<string, mixed>>, 1: int}
      */
     private function readRows(SpreadsheetReader $reader, string $sheet, int $hdrRow, array $cols): array
     {
         $rows = [];
         $bySku = [];
+        $skipped = 0;
         foreach ($reader->rows([$sheet]) as $r) {
             if ($r['row'] <= $hdrRow) {
                 continue;
@@ -156,6 +164,11 @@ class ProductImporter
                 $raw[$field] = $r['values'][$idx] ?? null;
             }
             if (! array_filter($raw, fn ($v) => ! Normalize::isBlank($v))) {
+                continue;
+            }
+            if (str_starts_with(Normalize::text($raw['remark'] ?? null), self::EXAMPLE_PREFIX)) {
+                $skipped++;
+
                 continue;
             }
             $item = ['row' => $r['row'], 'sku' => Normalize::text($raw['sku'] ?? null), 'values' => [], 'main_input' => null,
@@ -193,7 +206,7 @@ class ProductImporter
             }
         }
 
-        return $rows;
+        return [$rows, $skipped];
     }
 
     /**

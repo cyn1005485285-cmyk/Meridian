@@ -85,7 +85,8 @@
                 </table>
             </div>
             <div v-else class="note-box">没有关联 SKU</div>
-            <p class="table-sub" style="margin-top: 14px">最后修改：{{ p.updated_by }} {{ p.updated_at }}</p>
+            <!-- 底部写明创建人和最后修改人（原型 showProduct，知识库 03 #62） -->
+            <p class="table-sub" style="margin-top: 14px">创建：{{ p.created_by ?? '—' }} {{ p.created_at ?? '' }} · 最后修改：{{ p.updated_by ?? '—' }} {{ p.updated_at ?? '' }}</p>
         </template>
 
         <template #foot>

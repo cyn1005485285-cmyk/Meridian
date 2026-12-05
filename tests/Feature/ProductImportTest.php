@@ -292,14 +292,39 @@ class ProductImportTest extends TestCase
         $this->assertSame('2025-06-18', Product::query()->where('sku', '90095-BK')->first()->launch_date->format('Y-m-d'));
     }
 
-    /** 验收 1：下载的模板能直接填写导入。示例行没删时：主 SKU、其他用名新增，组装分件因整套 SKU 没建档失败。 */
-    public function test_downloaded_template_imports(): void
+    /**
+     * 验收 1：下载的模板能直接填写导入。示例行没删时，3 行（备注以「示例：」开头）都跳过，不入库、不计入统计（知识库 03 #62）。
+     * 填好的行照常导入；示例行也不进失败文件。
+     */
+    public function test_downloaded_template_imports_and_skips_examples(): void
     {
         $this->actingAs($this->makeUser());
         $path = tempnam(sys_get_temp_dir(), 'tpl');
         ProductTemplate::write($path);
         $res = $this->postJson('/api/imports', ['kind' => 'products', 'file' => new UploadedFile($path, '商品清单导入模板.xlsx', null, null, true)])->assertCreated();
-        $res->assertJsonPath('summary.sheet', '商品清单');
-        $this->assertEquals(['rows' => 3, 'new' => 2, 'update' => 0, 'same' => 0, 'fail' => 1], $res->json('summary.counts'));
+        $res->assertJsonPath('summary.sheet', '商品清单')->assertJsonPath('summary.skipped_examples', 3);
+        $this->assertEquals(['rows' => 0, 'new' => 0, 'update' => 0, 'same' => 0, 'fail' => 0], $res->json('summary.counts'));
+
+        $mixed = $this->upload([
+            $this->row(['公司SKU' => 'DEMO-001', '备注' => '示例：主 SKU']),
+            $this->row(['公司SKU' => '90100-BK', '备注' => '新品']),
+            $this->row(['公司SKU' => '90101-BK', '等级' => 'Z']),
+        ]);
+        $mixed->assertJsonPath('summary.skipped_examples', 1);
+        $this->assertEquals(['rows' => 2, 'new' => 1, 'update' => 0, 'same' => 0, 'fail' => 1], $mixed->json('summary.counts'));
+        $this->assertSame(['3:90100-BK', '4:90101-BK'], array_keys($this->results($mixed->json('id'))));
+        $file = $this->get('/api/imports/'.$mixed->json('id').'/failures')->assertOk();
+        $reader = new Reader;
+        $reader->open($file->baseResponse->getFile()->getPathname());
+        $skus = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $row) {
+                $skus[] = $row->toArray()[0];
+            }
+        }
+        $reader->close();
+        $this->assertSame(['公司SKU', '90101-BK'], $skus);
+        $this->postJson('/api/imports/'.$mixed->json('id').'/commit')->assertOk();
+        $this->assertFalse(Product::query()->where('sku', 'DEMO-001')->exists());
     }
 }
